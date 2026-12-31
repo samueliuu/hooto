@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Hooto.Settings;
 
 namespace Hooto.Lighting;
 
@@ -11,22 +12,22 @@ internal sealed class GlowHost(Func<double> readLevel) : IDisposable
     private Pace? pace;
     private long session;
     private double animationOrigin = -1;
-    private int color;
-    private bool visible, enabled, disposed;
+    private GlowOptions options = new(Enabled: false);
+    private bool visible, disposed;
 
-    internal void Update(bool automatic, bool enabled, bool shown, int rgb)
+    internal void Update(bool automatic, bool shown, GlowOptions value)
     {
         lock (gate)
         {
             if (disposed) return;
+            long previous = session;
             if (!automatic) { session = 0; animationOrigin = -1; }
             else if (session == 0) { session = Stopwatch.GetTimestamp(); animationOrigin = -1; }
-            bool show = automatic && enabled && shown;
-            bool changed = visible != show || color != rgb || this.enabled != enabled;
-            color = rgb;
+            bool show = automatic && value.Enabled && shown;
+            bool changed = previous != session || visible != show || options != value;
+            options = value;
             visible = show;
-            this.enabled = enabled;
-            if (enabled && worker == null)
+            if (value.Enabled && worker == null)
             {
                 worker = new Thread(Run) { IsBackground = true, Name = "hooto glow" };
                 worker.SetApartmentState(ApartmentState.STA);
@@ -42,189 +43,111 @@ internal sealed class GlowHost(Func<double> readLevel) : IDisposable
 
     private void Run()
     {
-        Glow? gpu = null;
-        Glass? glass = null;
-        try
+        using var wave = new WaveOutput(Glass.Create, screen => new SoftwareWave(screen));
+        long lastSession = 0;
+        Rectangle bounds = default;
+        while (true)
         {
-            while (true)
+            bool enabled;
+            long start;
+            lock (gate)
             {
-                bool feature;
-                lock (gate) { if (disposed) return; feature = enabled; }
-                if (!feature)
-                {
-                    glass?.Dispose(); glass = null;
-                    gpu?.Dispose(); gpu = null;
-                    lock (gate)
-                    {
-                        while (!enabled && !disposed) Monitor.Wait(gate);
-                        if (disposed) return;
-                    }
-                    continue;
-                }
-                Prepare(ref gpu, ref glass);
-                long start;
+                if (disposed) return;
+                enabled = options.Enabled;
+                start = session;
+            }
+            if (!enabled)
+            {
+                wave.Release();
+                bounds = default;
                 lock (gate)
                 {
-                    while (!visible && !disposed && enabled) Monitor.Wait(gate);
+                    while (!options.Enabled && !disposed) Monitor.Wait(gate);
                     if (disposed) return;
-                    if (!enabled) continue;
-                    start = session;
                 }
-                try { Render(start, ref gpu, ref glass); }
-                catch (Exception error)
-                {
-                    // A broken display must never end a dictation or cause a busy retry.
-                    Trace.TraceWarning("Glow unavailable: {0}", error.Message);
-                    lock (gate)
-                        while (!disposed && visible && enabled && session == start) Monitor.Wait(gate);
-                }
-                finally
-                {
-                    // A failed or interrupted session must never leave the surface visible.
-                    if (glass is { Visible: true }) glass.Hide();
-                }
+                continue;
             }
-        }
-        finally
-        {
-            glass?.Dispose();
-            gpu?.Dispose();
+
+            try
+            {
+                // Warm up while idle, but don't restart a failed device on a manual pause.
+                var screen = Screen.PrimaryScreen!.Bounds;
+                if (start == 0 || start != lastSession || screen != bounds)
+                    wave.Prepare(bounds = screen);
+                lock (gate)
+                {
+                    while (!visible && !disposed && options.Enabled && session == start) Monitor.Wait(gate);
+                    if (disposed) return;
+                    if (!options.Enabled || !visible || (start != 0 && session != start)) continue;
+                    lastSession = start = session;
+                }
+                screen = Screen.PrimaryScreen!.Bounds;
+                if (screen != bounds) wave.Prepare(bounds = screen);
+                Render(start, screen, wave);
+            }
+            catch (Exception error)
+            {
+                // A broken display must never end a dictation or cause a busy retry.
+                wave.Release();
+                Trace.TraceWarning("Glow unavailable: {0}", error.Message);
+                lock (gate)
+                    while (!disposed && options.Enabled && session == start) Monitor.Wait(gate);
+            }
+            finally { wave.Hide(); }
         }
     }
 
-    private bool Current(long start, out int rgb)
+    private bool Current(long start, out GlowOptions value)
     {
         lock (gate)
         {
-            rgb = color;
+            value = options;
             return !disposed && visible && session == start;
         }
     }
 
-    // Build the full-screen surface while idle so the entrance can start on the
-    // first frame after the hotkey instead of waiting for driver and shader setup.
-    private static void Prepare(ref Glow? gpu, ref Glass? glass)
+    private void Render(long start, Rectangle screen, WaveOutput wave)
     {
-        var bounds = Screen.PrimaryScreen!.Bounds;
-        if (gpu != null && glass != null && glass.Bounds == bounds) return;
-        glass?.Dispose(); glass = null;
-        gpu?.Dispose(); gpu = null;
+        using var lamp = new Beacon(screen);
+        using var timer = new Pace();
+        double origin;
+        lock (gate)
+        {
+            if (session != start || !visible || disposed) return;
+            pace = timer;
+            if (animationOrigin < 0) animationOrigin = Stopwatch.GetElapsedTime(start).TotalSeconds;
+            origin = animationOrigin;
+        }
         try
         {
-            var form = new Glass(bounds);
-            var renderer = new Glow();
-            try
-            {
-                if (!Native.SetLayeredWindowAttributes(form.Handle, 0, 255, 2))
-                    throw new System.ComponentModel.Win32Exception();
-                renderer.Start(form.Handle, form.Width, form.Height);
-            }
-            catch
-            {
-                renderer.Dispose();
-                form.Dispose();
-                throw;
-            }
-            gpu = renderer;
-            glass = form;
-        }
-        catch (Exception error)
-        {
-            Trace.TraceWarning("Using top light only: {0}", error.Message);
-        }
-    }
-
-    private void Render(long start, ref Glow? gpu, ref Glass? glass)
-    {
-        if (gpu != null && glass != null && glass.Bounds != Screen.PrimaryScreen!.Bounds)
-            Prepare(ref gpu, ref glass);
-        using var lamp = new Beacon(Screen.PrimaryScreen!.Bounds);
-        using var pace = new Pace();
-        lock (gate) { this.pace = pace; }
-        try
-        {
-            double origin, last = 0, next = 0, level = 0;
-            lock (gate)
-            {
-                if (animationOrigin < 0) animationOrigin = Stopwatch.GetElapsedTime(start).TotalSeconds;
-                origin = animationOrigin;
-            }
+            double last = 0, next = 0, level = 0;
             int tint = -1;
-            bool Frame(out double t)
+            while (true)
             {
-                int rgb;
-                while (true)
-                {
-                    Application.DoEvents();
-                    t = Stopwatch.GetElapsedTime(start).TotalSeconds - origin;
-                    if (!Current(start, out rgb)) return false;
-                    if (!pace.Due(next - t)) continue;
-                    t = Stopwatch.GetElapsedTime(start).TotalSeconds - origin;
-                    if (!Current(start, out rgb)) return false;
-                    next += 1.0 / 60;
-                    if (next <= t) next = t + 1.0 / 60;
-                    double target = readLevel();
-                    level += (target - level) * (1 - Math.Exp(-(t - last) / (target > level ? .042 : .21)));
-                    last = t;
-                    if (rgb != tint) lamp.Tint(tint = rgb);
-                    return true;
-                }
-            }
+                Application.DoEvents();
+                double t = Stopwatch.GetElapsedTime(start).TotalSeconds - origin;
+                if (!Current(start, out _)) return;
+                if (!timer.Due(next - t)) continue;
+                t = Stopwatch.GetElapsedTime(start).TotalSeconds - origin;
+                if (!Current(start, out var value)) return;
+                double target = readLevel();
+                level += (target - level) * (1 - Math.Exp(-(t - last) / (target > level ? .042 : .21)));
+                last = t;
+                if (value.Rgb != tint) lamp.Tint(tint = value.Rgb);
 
-            // The surface was prepared on this thread before the session began, so
-            // the entrance starts on the first frame; keep the clock guard in case a
-            // session arrives while preparation is still finishing.
-            if (gpu != null && glass != null && Stopwatch.GetElapsedTime(start).TotalSeconds - origin < GlowFrame.SteadySeconds)
-            {
-                bool failed = false, steady = false;
-                try
-                {
-                    int previous = -1;
-                    while (Frame(out double t))
-                    {
-                        if (t >= GlowFrame.SteadySeconds) { steady = true; break; }
-                        if (previous != tint) gpu.Style(previous = tint);
-                        gpu.Draw(t);
-                        if (!glass.Visible && Current(start, out _)) glass.Show();
-                        lamp.Set(GlowFrame.LampBlend(t), t, level);
-                    }
-                }
-                catch (Exception error)
-                {
-                    failed = true;
-                    Trace.TraceWarning("Using top light only: {0}", error.Message);
-                }
-                finally
-                {
-                    if (failed || steady)
-                    {
-                        // Release the full-screen composition surface once the top light takes over.
-                        glass.Hide(); glass.Dispose(); glass = null;
-                        gpu.Dispose(); gpu = null;
-                    }
-                    else if (glass.Visible)
-                    {
-                        // Hide immediately; keep the prepared surface for the next dictation.
-                        glass.Hide();
-                    }
-                }
-            }
-            if (gpu != null && glass != null && Stopwatch.GetElapsedTime(start).TotalSeconds - origin >= GlowFrame.SteadySeconds)
-            {
-                glass.Hide(); glass.Dispose(); glass = null;
-                gpu.Dispose(); gpu = null;
-            }
-            while (Frame(out double time))
-            {
-                // A session hidden before the handoff and shown again goes back
-                // through the entrance branch with the same animation clock.
-                if (gpu != null && glass != null) break;
-                lamp.Set(1, time, level);
+                var motion = GlowMotion.At(t, value.Style, level);
+                wave.Draw(motion, tint);
+                if (!Current(start, out _)) return;
+                wave.Show();
+                lamp.Set(motion.Lamp, t, motion.TopPulse);
+                double step = 1.0 / wave.FrameRate;
+                next += step;
+                if (next <= t) next = t + step;
             }
         }
         finally
         {
-            lock (gate) { if (ReferenceEquals(this.pace, pace)) this.pace = null; }
+            lock (gate) pace = null;
         }
     }
 

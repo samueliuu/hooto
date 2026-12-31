@@ -6,8 +6,8 @@ namespace Hooto.Tray;
 
 internal enum SettingsPage { Dictation, General }
 internal enum DurationUnit { None, Pause, Idle }
-internal enum PopupKind { None, Control, Mouse, Dictation, Language, Theme }
-internal enum TooltipKind { None, Manual, Yolo, AutoUpdate, Hold, Theme, Control, Mouse }
+internal enum PopupKind { None, Control, Mouse, Dictation, Language, Theme, GlowColors }
+internal enum TooltipKind { None, Manual, Yolo, AutoUpdate, Hold, Theme, Control, Mouse, TopPulse, FullEdge, GlowRandom }
 
 internal enum SettingsControl
 {
@@ -26,6 +26,15 @@ internal enum SettingsControl
     HoldGesture,
     ManualSwitch,
     GlowSwitch,
+    TopPulse,
+    FullEdge,
+    GlowColor,
+    GlowTeal,
+    GlowSky,
+    GlowViolet,
+    GlowBerry,
+    GlowGold,
+    GlowRandom,
     ModeUniversal,
     ModeHex,
     YoloSwitch,
@@ -248,7 +257,8 @@ internal sealed partial class SettingsWindow
     private float ManualHeight => IsChinese ? 62f : 72f;
     private float SentenceTop => 179f + IdleHeight;
     private float OutputTop => SentenceTop + 102f + ManualHeight;
-    private float FooterTop => _page == SettingsPage.General ? 486f : OutputTop + 104f;
+    private const float GlowExtraHeight = 11f;
+    private float FooterTop => _page == SettingsPage.General ? 486f + GlowExtraHeight : OutputTop + 104f;
 
     private static readonly SettingsControl[] PausePresetIds =
         [SettingsControl.PausePreset3, SettingsControl.PausePreset5, SettingsControl.PausePreset8];
@@ -268,8 +278,8 @@ internal sealed partial class SettingsWindow
             Sheet2 = new RectangleF(SheetLeft, SentenceTop, SheetWidth, 92f + ManualHeight),
             Sheet3 = new RectangleF(SheetLeft, OutputTop, SheetWidth, 92f),
             HistorySheet = new RectangleF(SheetLeft, 45f, SheetWidth, 209f),
-            SettingsSheet = new RectangleF(SheetLeft, 263f, SheetWidth, 149f),
-            UpdatesSheet = new RectangleF(SheetLeft, 422f, SheetWidth, 48f),
+            SettingsSheet = new RectangleF(SheetLeft, 263f, SheetWidth, 149f + GlowExtraHeight),
+            UpdatesSheet = new RectangleF(SheetLeft, 422f + GlowExtraHeight, SheetWidth, 48f),
             Plot = new RectangleF(28f, 148f, 332f, 76f)
         };
 
@@ -414,21 +424,24 @@ internal sealed partial class SettingsWindow
     private void BuildGeneralLayout(SettingsLayout layout)
     {
         layout.Rects[SettingsControl.SoundSwitch] = new RectangleF(330f, 272.5f, 33f, 19f);
-        layout.Rects[SettingsControl.GlowSwitch] = new RectangleF(330f, Y - 9.5f, 33f, 19f);
-        layout.Rects[SettingsControl.StartupSwitch] = new RectangleF(330f, 346.5f, 33f, 19f);
-        layout.Rects[SettingsControl.AutoListenSwitch] = new RectangleF(330f, 383.5f, 33f, 19f);
-        layout.Rects[SettingsControl.AutoUpdateRow] = new RectangleF(ContentLeft, 422f, ContentRight - ContentLeft, 44f);
+        const float glowY = 319f + GlowExtraHeight / 2;
+        layout.Rects[SettingsControl.TopPulse] = new RectangleF(170, glowY - 15, 46, 30);
+        layout.Rects[SettingsControl.FullEdge] = new RectangleF(216, glowY - 15, 47, 30);
+        layout.Rects[SettingsControl.GlowColor] = new RectangleF(277, glowY - 15, 39, 30);
+        layout.Rects[SettingsControl.GlowSwitch] = new RectangleF(330, glowY - 9.5f, 33, 19);
+        AddTooltipAnchor(layout, TooltipKind.TopPulse, layout.Rect(SettingsControl.TopPulse));
+        AddTooltipAnchor(layout, TooltipKind.FullEdge, layout.Rect(SettingsControl.FullEdge));
+        layout.Rects[SettingsControl.StartupSwitch] = new RectangleF(330f, 346.5f + GlowExtraHeight, 33f, 19f);
+        layout.Rects[SettingsControl.AutoListenSwitch] = new RectangleF(330f, 383.5f + GlowExtraHeight, 33f, 19f);
+        layout.Rects[SettingsControl.AutoUpdateRow] = new RectangleF(ContentLeft, layout.UpdatesSheet.Y, ContentRight - ContentLeft, 44f);
 
-        AddHit(layout, SettingsControl.SoundSwitch);
-        AddHit(layout, SettingsControl.GlowSwitch);
-        AddHit(layout, SettingsControl.StartupSwitch);
-        AddHit(layout, SettingsControl.AutoListenSwitch);
+        foreach (var id in new[] { SettingsControl.SoundSwitch, SettingsControl.TopPulse, SettingsControl.FullEdge,
+            SettingsControl.GlowColor, SettingsControl.GlowSwitch, SettingsControl.StartupSwitch, SettingsControl.AutoListenSwitch })
+        {
+            AddHit(layout, id);
+            layout.FocusOrder.Add(id);
+        }
         layout.Hits.Add(new HitRegion(SettingsControl.AutoUpdateRow, layout.Rects[SettingsControl.AutoUpdateRow], Enabled: false, HandCursor: false));
-
-        layout.FocusOrder.Add(SettingsControl.SoundSwitch);
-        layout.FocusOrder.Add(SettingsControl.GlowSwitch);
-        layout.FocusOrder.Add(SettingsControl.StartupSwitch);
-        layout.FocusOrder.Add(SettingsControl.AutoListenSwitch);
         AddTooltipAnchor(layout, TooltipKind.AutoUpdate, layout.Rects[SettingsControl.AutoUpdateRow]);
 
         layout.Chart = BuildChart(layout.Plot);
@@ -457,6 +470,11 @@ internal sealed partial class SettingsWindow
     private void BuildPopupLayout(SettingsLayout layout)
     {
         if (_popup == PopupKind.None) return;
+        if (_popup == PopupKind.GlowColors)
+        {
+            BuildColorPicker(layout);
+            return;
+        }
         SettingsControl[] entries;
         RectangleF menu;
         if (_popup is PopupKind.Language or PopupKind.Theme)

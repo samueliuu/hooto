@@ -48,7 +48,8 @@ flowchart LR
 | [Windows/RawInputWindow.cs](./src/hooto/Windows/RawInputWindow.cs) · [MouseControlHook.cs](./src/hooto/Windows/MouseControlHook.cs) | 识别键盘和鼠标控制手势，合并键鼠活动 | 全局输入 |
 | [Audio/VoiceMonitor.cs](./src/hooto/Audio/VoiceMonitor.cs) · [SileroVad.cs](./src/hooto/Audio/SileroVad.cs) | 麦克风采集、Silero 推理、报告人声变化 | 人声判定 |
 | [Tray/TrayApp.cs](./src/hooto/Tray/TrayApp.cs) · [Face.cs](./src/hooto/Tray/Face.cs) · [TrayMenu.cs](./src/hooto/Tray/TrayMenu.cs) | 图标动画、鼠标、菜单和提示音 | 桌面交互见 D18 |
-| [Glow/GlowHost.cs](./src/hooto/Glow/GlowHost.cs) · [Beacon.cs](./src/hooto/Glow/Beacon.cs) | 独立渲染线程按托盘状态显示光效，只读取现有音频流的人声强度。待机时预先准备隐藏的全屏层，屏幕尺寸变化时重建；关闭光效时释放；入场到 30 秒交接后释放全屏层，提前结束的会话保留隐藏层复用；终态关闭请求立即收起，同一会话内恢复沿用原动画进度；显卡初始化失败时直接使用顶部呼吸灯 | [听写光效](./PRODUCT.md#听写光效) |
+| [Glow/GlowHost.cs](./src/hooto/Glow/GlowHost.cs) · [GlowMotion.cs](./src/hooto/Glow/GlowMotion.cs) | 独立渲染线程按托盘状态显示光效，只读取现有音频流的人声强度。两种样式共用听写时钟和音量平滑，切换样式或临时隐藏后沿用原进度。待机预热硬件层，关闭光效或完成顶部交接时释放全屏层 | [听写光效](./PRODUCT.md#听写光效) |
+| [WaveOutput.cs](./src/hooto/Glow/WaveOutput.cs) · [SoftwareWave.cs](./src/hooto/Glow/SoftwareWave.cs) · [Beacon.cs](./src/hooto/Glow/Beacon.cs) | 波浪优先用 D3D11 硬件渲染，目标 60 帧/秒。初始化或绘制失败时由 CPU 从当前帧接续波浪，目标 30 帧/秒，保留所选样式。顶部呼吸灯用 CPU 绘制局部区域，沿用该路径的帧率 | [光效测试](./tests/hooto.Tests/WaveOutputTests.cs) |
 | [Settings/SettingsStore.cs](./src/hooto/Settings/SettingsStore.cs) | 设置读写与开机启动项 | 持久化 |
 | [自动化测试](./tests/hooto.Tests/) · [实机检查](./tests/README.md) | 用替身回放事件，按需接入真实设备与输入法 | 验证行为 |
 

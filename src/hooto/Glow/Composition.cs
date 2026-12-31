@@ -84,9 +84,9 @@ sealed unsafe class Glow : IDisposable
         Check(visual->SetTransform((D2D_MATRIX_3X2_F*)matrix));
         Check(window->SetRoot(visual)); Check(composition->Commit());
     }
-    public void Draw(double t, float opacity = 1)
+    public void Draw(GlowMotion motion)
     {
-        frame.Render(t, opacity);
+        frame.Render(motion);
         ctx->CopyResource((ID3D11Resource*)back, (ID3D11Resource*)source);
         Check(swap->Present(1, 0));
     }
@@ -99,13 +99,42 @@ sealed unsafe class Glow : IDisposable
         owned.Clear(); ctx = null;
     }
 }
-sealed class Glass : Form
+sealed class Glass : Form, IWaveSurface
 {
+    readonly Glow renderer = new();
+    int tint = -1;
+
     public Glass(Rectangle rect)
     {
         ShowInTaskbar = false; FormBorderStyle = FormBorderStyle.None; Text = "hooto · glow surface";
         AutoScaleMode = AutoScaleMode.None; StartPosition = FormStartPosition.Manual; Bounds = rect; TopMost = true;
         SetStyle(ControlStyles.UserPaint | ControlStyles.Opaque, true);
+    }
+    public static Glass Create(Rectangle bounds)
+    {
+        var form = new Glass(bounds);
+        try
+        {
+            if (!Native.SetLayeredWindowAttributes(form.Handle, 0, 255, 2))
+                throw new Win32Exception();
+            form.renderer.Start(form.Handle, form.Width, form.Height);
+            return form;
+        }
+        catch
+        {
+            form.Dispose();
+            throw;
+        }
+    }
+    public void Draw(GlowMotion motion, int rgb)
+    {
+        if (tint != rgb) renderer.Style(tint = rgb);
+        renderer.Draw(motion);
+    }
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing && !IsDisposed) renderer.Dispose();
+        base.Dispose(disposing);
     }
     protected override void OnPaint(PaintEventArgs e) { }
     protected override CreateParams CreateParams { get { var p = base.CreateParams; p.ExStyle |= 0x082800A0; return p; } }

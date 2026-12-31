@@ -138,7 +138,6 @@ internal sealed partial class SettingsWindow : Form
     internal void SelectGeneral(bool general)
     {
         Dismiss();
-        over = -1;
         _page = general ? SettingsPage.General : SettingsPage.Dictation;
         _hover = _focus = Id.None;
         _hoverBand = null;
@@ -150,6 +149,7 @@ internal sealed partial class SettingsWindow : Form
     private void Dismiss()
     {
         Hint(TooltipKind.None);
+        if (_popup == PopupKind.GlowColors) _hover = _focus = Id.None;
         _popup = PopupKind.None;
         _editingUnit = DurationUnit.None;
         input.Visible = false;
@@ -191,6 +191,13 @@ internal sealed partial class SettingsWindow : Form
         if (id == Id.CustomApply) { ApplyDuration(); return; }
         if (id == Id.CustomInput) { input.Focus(); return; }
         Dismiss();
+        if (shortcut == PopupKind.GlowColors)
+        {
+            int slot = Array.IndexOf(ColorSlots, id);
+            if (slot >= 0) PickColor(slot);
+            Redraw();
+            return;
+        }
         switch (id)
         {
             case Id.TabDictation: case Id.TabGeneral: SelectGeneral(id == Id.TabGeneral); return;
@@ -206,8 +213,14 @@ internal sealed partial class SettingsWindow : Form
             case Id.ShortcutDefault: case Id.ShortcutCustom:
                 Redraw();
                 _actions.Shortcut(shortcut == PopupKind.Control, id == Id.ShortcutDefault); break;
+            case Id.GlowColor: _popup = PopupKind.GlowColors; break;
             case Id.GlowSwitch:
                 _actions.Glow?.Invoke(_view.Options.Glow with { Enabled = !_view.Options.Glow.Enabled });
+                break;
+            case Id.TopPulse: case Id.FullEdge:
+                var style = id == Id.TopPulse ? GlowStyle.TopPulse : GlowStyle.FullEdge;
+                if (_view.Options.Glow.Style != style)
+                    _actions.Glow?.Invoke(_view.Options.Glow with { Style = style });
                 break;
             case Id.ManualSwitch: _actions.Post(new Configure(p with { AltTakeover = !p.AltTakeover })); break;
             case Id.ModeHex: case Id.ModeUniversal:
@@ -254,6 +267,9 @@ internal sealed partial class SettingsWindow : Form
         hintKind = kind;
         tip.SetToolTip(this, kind switch
         {
+            TooltipKind.TopPulse => Tr("顶部呼吸","Top Pulse"),
+            TooltipKind.FullEdge => Tr("四周环绕","Full Edge"),
+            TooltipKind.GlowRandom => Tr("点击随机换色","Click for a random color"),
             TooltipKind.Theme => Tr("外观","Appearance"),
             TooltipKind.Control => _view.ControlKey,
             TooltipKind.Mouse => MouseLabel(_view.Options.MouseKey),
@@ -274,7 +290,6 @@ internal sealed partial class SettingsWindow : Form
         base.OnMouseDown(e);
         if (e.Button != MouseButtons.Left) return;
         var point = Logical(e.Location);
-        if (PickerDown(point)) { pressed = _focus = Id.None; return; }
         pressed = Hit(point);
         _focus = Id.None;
         if (pressed != Id.None) return;
@@ -300,10 +315,10 @@ internal sealed partial class SettingsWindow : Form
             return;
         }
         var point = Logical(e.Location);
-        if(PickerMove(point)) return;
         Id id = Hit(point);
         Cursor = id != Id.None && id != Id.HoldGesture ? Cursors.Hand : Cursors.Default;
-        Hint(MenuOpen ? TooltipKind.None : _layout.TooltipAnchors.FirstOrDefault(k => k.Value.Any(r => r.Contains(point))).Key);
+        Hint(id == Id.GlowRandom ? TooltipKind.GlowRandom : MenuOpen ? TooltipKind.None :
+            _layout.TooltipAnchors.FirstOrDefault(k => k.Value.Any(r => r.Contains(point))).Key);
         var band = _layout.Chart.Bands.FirstOrDefault(b => b.Area.Contains(point));
         if (_hover == id && _hoverBand == band) return;
         _hover = id;
@@ -314,7 +329,6 @@ internal sealed partial class SettingsWindow : Form
     protected override void OnMouseLeave(EventArgs e)
     {
         base.OnMouseLeave(e);
-        PickerLeave();
         _hoverBand = null;
         _hover = Id.None;
         Hint(TooltipKind.None);
@@ -338,6 +352,8 @@ internal sealed partial class SettingsWindow : Form
             return true;
         }
         if (input.Visible && keyData == Keys.Enter) { ApplyDuration(); return true; }
+        if (_popup == PopupKind.GlowColors && keyData is Keys.Left or Keys.Right)
+            keyData = keyData == Keys.Left ? Keys.Up : Keys.Down;
         if (keyData is Keys.Tab or (Keys.Shift | Keys.Tab) or Keys.Up or Keys.Down)
         {
             var order = MenuOpen ? _layout.Entries

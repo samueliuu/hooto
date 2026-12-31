@@ -258,7 +258,7 @@ internal sealed class TrayApp : ApplicationContext
     }
 
     private void UpdateGlow() => glow.Update(!quitting && appearance == FaceState.On,
-        options.Glow.Enabled, !manual && !closing, options.Glow.Rgb);
+        !manual && !closing, options.Glow);
 
     internal static FaceState Appearance(Phase phase, FaceState previous) => phase switch
     {

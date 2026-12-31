@@ -36,7 +36,8 @@ internal sealed class SettingsStore(string file, string? legacy = null)
     {
         WriteIndented = true,
         Converters = { new JsonStringEnumConverter<Mode>(), new JsonStringEnumConverter<Hotkey>(),
-            new JsonStringEnumConverter<Keys>(), new NamedEnumConverter<AppTheme>(), new NamedEnumConverter<MouseKey>() }
+            new JsonStringEnumConverter<Keys>(), new NamedEnumConverter<AppTheme>(), new NamedEnumConverter<MouseKey>(),
+            new NamedEnumConverter<GlowStyle>() }
     };
 
     private static string Local => Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);

@@ -148,6 +148,46 @@ internal sealed partial class SettingsWindow
                 selected?Palette.Blend(c.Paper,c.Accent,.35f):null);
             Center(text,r,f.Key,selected?c.Accent:c.Ink);
         }
+        void GlowStyles()
+        {
+            var glow=_view.Options.Glow;
+            var tint=Color.FromArgb(255,Color.FromArgb(glow.Rgb));
+            Panel(RectangleF.Union(l.Rect(Id.TopPulse),l.Rect(Id.FullEdge)),7,c.TabBackground);
+            void Segment(Id id,GlowStyle style)
+            {
+                var r=l.Rect(id);
+                bool selected=glow.Style==style;
+                var tile=RectangleF.Inflate(r,-2,-2);
+                if (selected)
+                {
+                    var shadow=tile;
+                    shadow.Offset(0,1);
+                    Panel(shadow,5,Color.FromArgb(26,12,13,22));
+                    Panel(tile,5,c.Paper);
+                }
+                else if (Focus(id)) Panel(tile,5,c.Hover);
+                float x=r.X+r.Width/2, y=r.Y+r.Height/2;
+                var ink=selected?tint:c.Dim;
+                var screen=new RectangleF(x-11,y-7,22,14);
+                if (style==GlowStyle.TopPulse)
+                {
+                    Panel(screen,3,Color.Transparent,Palette.Blend(c.Dim,c.Paper,.3f));
+                    if (selected) Line(x-7,y-6,x+7,y-6,Palette.Alpha(ink,42),4);
+                    Line(x-7,y-7,x+7,y-7,ink,2);
+                }
+                else
+                {
+                    using var pen=new Pen(ink,D(2));
+                    g.DrawRoundedRectangle(pen,Pixels(screen),new SizeF(D(3),D(3)));
+                }
+            }
+            Segment(Id.TopPulse,GlowStyle.TopPulse);
+            Segment(Id.FullEdge,GlowStyle.FullEdge);
+            var button=l.Rect(Id.GlowColor);
+            if (Focus(Id.GlowColor)||_popup==PopupKind.GlowColors) Panel(button,6,c.Hover);
+            Dot(button.X+13,button.Y+15,9,tint);
+            Arrow(button.Right-8,button.Y+15);
+        }
         void Duration(bool pause)
         {
             float y=pause?l.Sheet2.Bottom-23:169+IdleHeight/2;
@@ -318,15 +358,16 @@ internal sealed partial class SettingsWindow
             History();
             Card(l.SettingsSheet);
             Switch(Id.SoundSwitch,Tr("提示音","Sound effects"),prefs.Sounds);
-            Rule(300.5f); Rule(337.5f); Rule(374.5f);
+            Rule(300.5f); Rule(337.5f+GlowExtraHeight); Rule(374.5f+GlowExtraHeight);
             Switch(Id.GlowSwitch,Tr("听写光效","Listening glow"),_view.Options.Glow.Enabled);
-            PaintPicker(g);
+            GlowStyles();
             Switch(Id.StartupSwitch,Tr("随 Windows 启动","Launch with Windows"),_view.Startup);
             Switch(Id.AutoListenSwitch,Tr("启动即听写","Listen on launch"),_view.Options.AutoListen);
             Card(l.UpdatesSheet);
-            Row(Tr("自动更新","Auto-update"),446,c.Dim);
-            Panel(new(330,436.5f,33,19),9.5f,Palette.Blend(c.Paper,c.Dim,.35f));
-            Dot(339.5f,446,6.5f,Color.White);
+            float updateY=l.UpdatesSheet.Top+24;
+            Row(Tr("自动更新","Auto-update"),updateY,c.Dim);
+            Panel(new(330,updateY-9.5f,33,19),9.5f,Palette.Blend(c.Paper,c.Dim,.35f));
+            Dot(339.5f,updateY,6.5f,Color.White);
         }
         Line(0,FooterTop,WindowWidth,FooterTop,c.Stroke);
         var lang=l.Rect(Id.FooterLanguage);
@@ -356,6 +397,18 @@ internal sealed partial class SettingsWindow
                 Panel(shadow,9+i,Color.FromArgb((c.Dark?3:1)*(10-i),12,13,22));
             }
             Panel(popup,9,c.Paper,c.Keyline);
+            if (_popup == PopupKind.GlowColors)
+            {
+                float x=l.Rect(Id.GlowColor).X+13;
+                PointF[] arrow=[new(D(x-5),D(popup.Top)),new(D(x),D(popup.Top-5)),new(D(x+5),D(popup.Top))];
+                using var brush=new SolidBrush(c.Paper);
+                using var outline=new Pen(c.Keyline,D(1));
+                g.FillPolygon(brush,arrow);
+                g.DrawLines(outline,arrow);
+                Line(x-4,popup.Top,x+4,popup.Top,c.Paper,1.5f);
+                PaintPicker(g);
+                return;
+            }
             bool ctrl=_popup==PopupKind.Control;
             string key=ctrl?Tr("右 Ctrl","Right Ctrl"):Tr("右 Alt","Right Alt");
             bool standard=key==(ctrl?_view.ControlKey:_view.DictationKey);

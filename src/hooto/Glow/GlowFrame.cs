@@ -42,7 +42,7 @@ sealed unsafe class GlowFrame : IDisposable
         var bytes = Encoding.UTF8.GetBytes(source);
         surfaceWidth = w;
         surfaceHeight = h;
-        sweepRadius = Math.Sqrt(Math.Pow(Math.Max(screenW * .36 - 140, 0), 2) + Math.Pow(screenH * 1.04, 2)) + 40.8;
+        sweepRadius = GlowMotion.Radius(screenW, screenH);
         device = EGL_CreateDeviceANGLE(0x33A1, (nint)d, 0); Require(device != 0, "device");
         display = EGL_GetPlatformDisplayEXT(0x313F, device, null); Require(display != 0, "display");
         Require(EGL_Initialize(display, null, null) != 0, "initialize");
@@ -76,6 +76,9 @@ sealed unsafe class GlowFrame : IDisposable
         glUniform1f(Uniform("HaloFade"), 1); glUniform1f(Uniform("CoreFade"), 1);
         glUniform1f(Uniform("HaloBlur"), 0);
         settleSlot = Uniform("Settle");
+        haloWidthSlot = Uniform("HaloWidth");
+        coreWidthSlot = Uniform("CoreWidth");
+        topDepthSlot = Uniform("TopDepth");
         haloFlowSlot = Uniform("HaloFlow"); coreFlowSlot = Uniform("CoreFlow");
         waveOriginSlot = Uniform("WaveOrigin"); waveShapeSlot = Uniform("WaveShape"); waveAxisSlot = Uniform("WaveAxis");
         edgeBoostSlot = Uniform("EdgeBoost"); veilSlot = Uniform("Veil");
@@ -85,9 +88,7 @@ sealed unsafe class GlowFrame : IDisposable
     {
         const float unit = .1f;
         int Uniform(string key) => glGetUniformLocation(program, "u" + key);
-        glUniform1f(Uniform("HaloWidth"), 265 * unit);
         glUniform1f(Uniform("HaloRadius"), 198 * unit);
-        glUniform1f(Uniform("CoreWidth"), 80 * unit);
         glUniform1f(Uniform("CoreBlur"), 20 * unit);
         glUniform1f(Uniform("CoreRadius"), 42 * unit);
         foreach (string name in new[] { "HaloTint", "CoreTint" })
@@ -103,29 +104,24 @@ sealed unsafe class GlowFrame : IDisposable
         glUniform4f(Uniform("WaveFar"), (far >> 16) / 255f, ((far >> 8) & 255) / 255f, (far & 255) / 255f, 1f);
     }
     int settleSlot, haloFlowSlot, coreFlowSlot, waveOriginSlot, waveShapeSlot, waveAxisSlot, edgeBoostSlot, veilSlot;
-    public static float Ramp(double x)
+    int haloWidthSlot, coreWidthSlot, topDepthSlot;
+    public void Render(GlowMotion motion)
     {
-        x = Math.Clamp(x, 0, 1);
-        return (float)(x * x * (3 - 2 * x));
-    }
-    public const double SettleSeconds = 15, HandoffSeconds = 25, SteadySeconds = 30;
-    public static float LampBlend(double sec) => Ramp((sec - HandoffSeconds) / (SteadySeconds - HandoffSeconds));
-    public void Render(double sec, float opacity = 1)
-    {
-        double t = Math.Clamp(sec / 1.15, 0, 1);
-        double u = Math.Clamp((sec - SettleSeconds) / (HandoffSeconds - SettleSeconds), 0, 1);
-        double travel = Math.Min(sec, SettleSeconds) + (HandoffSeconds - SettleSeconds) * (u - u * u * u + .5 * u * u * u * u);
+        glUniform1f(haloWidthSlot, motion.HaloWidth);
+        glUniform1f(coreWidthSlot, motion.CoreWidth);
+        glUniform1f(topDepthSlot, motion.TopDepth);
+        double travel = motion.Travel;
         glUniform1f(haloFlowSlot, (float)(travel * 60 % surfaceHeight));
         glUniform1f(coreFlowSlot, (float)((surfaceHeight - travel * 80 % surfaceHeight) % surfaceHeight));
-        float front = (float)((1 - Math.Pow(1 - t, 2.4)) * sweepRadius * .2);
-        glUniform4f(waveOriginSlot, .5f * surfaceWidth, 1.04f * surfaceHeight, front, .74f * Ramp(t / .10) * (1 - Ramp((t - .58) / .42)));
-        glUniform4f(waveShapeSlot, 6.8f, 24, 2.8f, (float)Math.Min(sec, 1.15));
-        glUniform4f(waveAxisSlot, .72f, 28, 5, t < 1 ? 1 : 0);
-        glUniform1f(edgeBoostSlot, 1 + .2f * (1 - Ramp((t - .45) / .55)));
+        glUniform4f(waveOriginSlot, .5f * surfaceWidth, 1.04f * surfaceHeight, motion.Front(sweepRadius), motion.WaveAlpha);
+        glUniform4f(waveShapeSlot, 6.8f, 24, 2.8f, (float)Math.Min(motion.Seconds, 1.15));
+        glUniform4f(waveAxisSlot, .72f, 28, 5, motion.Entry < 1 ? 1 : 0);
+        glUniform1f(edgeBoostSlot, motion.Boost);
         glUniform1f(veilSlot, 0f); // Keep the desktop undimmed beneath the entrance wave.
-        glUniform4f(settleSlot, Ramp(u), Ramp((u - .45) / .55), LampBlend(sec), opacity);
+        glUniform4f(settleSlot, motion.Gather, motion.Narrow, motion.Lamp, 1);
         glDrawArrays(4, 0, 3);
         glFlush();
+        Require(glGetError() == 0, "draw");
     }
     public void Dispose()
     {

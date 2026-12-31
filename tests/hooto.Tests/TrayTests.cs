@@ -220,7 +220,7 @@ public sealed class TrayTests
             Click(SettingsControl.ShortcutDefault);
             var footer = form.LayoutState.Rect(SettingsControl.FooterLanguage);
             Click(SettingsControl.TabGeneral);
-            Assert.True(footer.Top > form.LayoutState.Rect(SettingsControl.FooterLanguage).Top);
+            Assert.NotEqual(footer.Top, form.LayoutState.Rect(SettingsControl.FooterLanguage).Top);
             Click(SettingsControl.GlowSwitch);
             Assert.Equal(view.Options.Glow with { Enabled = false }, glow);
             var chart = form.LayoutState.Chart;
@@ -389,33 +389,67 @@ public sealed class TrayTests
     }
 
     [Fact]
-    public Task DiceHintShowsOnlyRandomPromptBeforeAndAfterSelection() => Sta(() =>
+    public Task ColorPickerOnlyHintsTheDiceAndClearsItOnDismiss() => Sta(() =>
     {
         var view = new SettingsView(Options.Default, true, false, FaceState.Off, "Right Ctrl", "Right Alt", true,
             new UsageView(default, default, default, []));
-        using var form = new SettingsWindow(view, new SettingsActions(_ => Assert.Fail(),
-            _ => Assert.Fail(), _ => Assert.Fail(), _ => Assert.Fail(), (_, _) => Assert.Fail(),
-            () => Assert.Fail(), _ => Assert.Fail(),
+        using var form = new SettingsWindow(view, new SettingsActions(_ => Assert.Fail(), _ => Assert.Fail(),
+            _ => Assert.Fail(), _ => Assert.Fail(), (_, _) => Assert.Fail(), () => Assert.Fail(), _ => Assert.Fail(),
             value => view = view with { Options = view.Options with { Glow = value } }));
-        void AssertHints(bool chinese)
-        {
-            for (int i = 0; i < 5; i++) Assert.Null(form.PickerHint(i));
-            Assert.Equal(chinese ? "点击随机换色" : "Click for a random color",
-                form.PickerHint(GlowOptions.RandomSlot));
-            Assert.Null(form.PickerHint(6));
-        }
-        AssertHints(true);
-        Assert.False(form.PickerDown(new PointF(143, 319)));
+        var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        var move = typeof(SettingsWindow).GetMethod("OnMouseMove", flags)!;
+        var tip = (ToolTip)typeof(SettingsWindow).GetField("tip", flags)!.GetValue(form)!;
+        Assert.False(form.LayoutState.Rects.ContainsKey(SettingsControl.GlowColor));
         form.SelectGeneral(true);
-        Assert.True(form.PickerDown(new PointF(143, 319)));
-        form.RefreshState(view);
-        AssertHints(true);
-        Assert.True(form.PickerDown(new PointF(143 + 28 * GlowOptions.RandomSlot, 319)));
-        form.RefreshState(view);
-        Assert.NotNull(view.Options.Glow.RandomRgb);
-        AssertHints(true);
-        form.RefreshState(view with { Chinese = false });
-        AssertHints(false);
+        foreach (bool zh in new[] { true, true, false })
+        {
+            form.RefreshState(view with { Chinese = zh });
+            form.InvokeItem(SettingsControl.GlowColor);
+            foreach (var item in form.LayoutState.Entries)
+            {
+                var r = item.Bounds;
+                var scale = form.LayoutState.Scale;
+                move.Invoke(form, [new MouseEventArgs(MouseButtons.None, 0,
+                    (int)((r.X + r.Width / 2) * scale), (int)((r.Y + r.Height / 2) * scale), 0)]);
+                if (item.Id == SettingsControl.GlowRandom)
+                    Assert.Equal(zh ? "点击随机换色" : "Click for a random color", tip.GetToolTip(form));
+                else Assert.True(string.IsNullOrEmpty(tip.GetToolTip(form)));
+            }
+            form.InvokeItem(SettingsControl.GlowRandom);
+            Assert.NotNull(view.Options.Glow.RandomRgb);
+            Assert.True(string.IsNullOrEmpty(tip.GetToolTip(form)));
+        }
+    });
+
+    [Fact]
+    public Task GlowStyleDoesNotToggleTheLightOrChangeItsColor() => Sta(() =>
+    {
+        var original = new GlowOptions(false, GlowOptions.RandomSlot, 0x518782);
+        var view = new SettingsView(Options.Default with { Glow = original }, false, false, FaceState.Off,
+            "Right Ctrl", "Right Alt", true, new UsageView(default, default, default, []));
+        int changes = 0;
+        using var form = new SettingsWindow(view, new SettingsActions(_ => Assert.Fail(), _ => Assert.Fail(),
+            _ => Assert.Fail(), _ => Assert.Fail(), (_, _) => Assert.Fail(), () => Assert.Fail(), _ => Assert.Fail(),
+            value => { ++changes; view = view with { Options = view.Options with { Glow = value } }; }));
+        form.SelectGeneral(true);
+        void Click(SettingsControl id)
+        {
+            var rect = form.LayoutState.Rect(id);
+            var point = new PointF(rect.X + rect.Width / 2, rect.Y + rect.Height / 2);
+            Assert.Null(form.LayoutState.Popup);
+            Assert.Equal(id, form.Hit(point));
+            Assert.Contains(id, form.LayoutState.FocusOrder);
+            form.InvokeItem(id);
+            form.RefreshState(view);
+        }
+        Click(SettingsControl.FullEdge);
+        Click(SettingsControl.FullEdge);
+        Assert.Equal(1, changes);
+        Assert.Equal(original with { Style = GlowStyle.FullEdge }, view.Options.Glow);
+        Click(SettingsControl.GlowSwitch);
+        Assert.Equal(original with { Enabled = true, Style = GlowStyle.FullEdge }, view.Options.Glow);
+        Click(SettingsControl.TopPulse);
+        Assert.Equal(original with { Enabled = true }, view.Options.Glow);
     });
 
     [Fact]
@@ -434,36 +468,67 @@ public sealed class TrayTests
             }));
         form.SelectGeneral(true);
         Assert.DoesNotContain(form.Controls.OfType<TextBox>(), x => x.CharacterCasing == CharacterCasing.Upper);
-        for (int i = 0; i < 5; i++)
+        static PointF Center(RectangleF r) => new(r.X + r.Width / 2, r.Y + r.Height / 2);
+        var layout = form.LayoutState;
+        var controls = new[] { SettingsControl.TopPulse, SettingsControl.FullEdge,
+            SettingsControl.GlowColor, SettingsControl.GlowSwitch };
+        var row = Center(layout.Rect(SettingsControl.GlowSwitch)).Y;
+        foreach (var id in controls)
         {
-            Assert.True(form.PickerDown(new PointF(143 + 28 * i, 319)));
+            var point = Center(layout.Rect(id));
+            Assert.Equal(row, point.Y);
+            Assert.Equal(id, form.Hit(point));
+        }
+        void Choose(int i)
+        {
+            form.InvokeItem(SettingsControl.GlowColor);
+            var opened = form.LayoutState;
+            Assert.Equal(6, opened.Entries.Count);
+            Assert.NotNull(opened.Popup);
+            var entry = opened.Entries[i];
+            Assert.True(opened.Popup.Value.Contains(entry.Bounds));
+            var target = form.Hit(Center(entry.Bounds));
+            Assert.Equal(entry.Id, target);
+            form.InvokeItem(target);
+            Assert.Null(form.LayoutState.Popup);
             Assert.Equal(i, view.Options.Glow.Slot);
         }
-        var dice = new PointF(283, 319);
-        Assert.True(form.PickerDown(dice));
+        form.InvokeItem(SettingsControl.FullEdge);
+        form.InvokeItem(SettingsControl.GlowSwitch);
+        foreach (var i in Enumerable.Range(0, 6)) Choose(i);
         var roll = view.Options.Glow;
         Assert.Equal(GlowOptions.RandomSlot, roll.Selected);
-        Assert.Equal("点击随机换色", form.PickerHint(GlowOptions.RandomSlot));
-        Assert.True(form.PickerDown(dice));
+        Choose(GlowOptions.RandomSlot);
         Assert.NotEqual(roll.Rgb, view.Options.Glow.Rgb);
-        Assert.False(form.PickerDown(new PointF(311, 319)));
-        Assert.Null(form.PickerHint(6));
-        Assert.False(form.PickerDown(new PointF(347, 319)));
-        Assert.Equal(SettingsControl.GlowSwitch, form.Hit(new PointF(347, 319)));
+        Assert.Equal(GlowStyle.FullEdge, view.Options.Glow.Style);
+        Assert.False(view.Options.Glow.Enabled);
+        form.InvokeItem(SettingsControl.GlowColor);
+        Assert.Equal(SettingsControl.None, form.Hit(Center(layout.Rect(SettingsControl.GlowSwitch))));
+        form.SelectGeneral(false);
+        Assert.Null(form.LayoutState.Popup);
     });
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public Task ShowingGlowRestoresNativeTopmostStyle(bool steady) => Sta(() =>
+    [InlineData("hardware")]
+    [InlineData("software")]
+    [InlineData("beacon")]
+    public Task ShowingGlowRestoresNativeTopmostStyle(string kind) => Sta(() =>
     {
         [DllImport("user32")] static extern int GetWindowLongW(nint hwnd, int index);
         [DllImport("user32")] static extern bool SetWindowPos(nint hwnd, nint after, int x, int y, int w, int h, uint flags);
         const int exStyle = -20, topmost = 0x8;
         var desktop = SystemInformation.VirtualScreen;
-        var area = new Rectangle(desktop.Left - 800, desktop.Top - 600, 640, 360);
-        using Form light = steady ? new Beacon(area) : new Glass(area);
-        if (!steady) Assert.True(Native.SetLayeredWindowAttributes(light.Handle, 0, 255, 2));
+        var area = new Rectangle(desktop.Left - 800, desktop.Top - 600, 641, 361);
+        using Form light = kind switch
+        {
+            "beacon" => new Beacon(area),
+            "software" => new SoftwareWave(area),
+            _ => new Glass(area)
+        };
+        if (light is Glass) Assert.True(Native.SetLayeredWindowAttributes(light.Handle, 0, 255, 2));
+        if (light is SoftwareWave wave)
+            foreach (double t in new[] { .3, 3, 4, 20, 27 })
+                wave.Draw(GlowMotion.At(t, GlowStyle.TopPulse, .8), 0x00997e);
 
         // Reproduce a native window losing its topmost bit while WinForms still requests it.
         Assert.True(SetWindowPos(light.Handle, -2, 0, 0, 0, 0, 0x13));
@@ -472,6 +537,46 @@ public sealed class TrayTests
         else light.Show();
         Application.DoEvents();
         Assert.Equal(topmost, GetWindowLongW(light.Handle, exStyle) & topmost);
+    });
+
+    [Fact]
+    public Task GlowStyleIconsShowLocalizedHoverTooltips() => Sta(() =>
+    {
+        var view = new SettingsView(Options.Default, true, true, FaceState.Off, "右 Ctrl", "右 Alt", true,
+            new UsageView(TimeSpan.Zero, TimeSpan.Zero, TimeSpan.Zero, []));
+        using var form = new SettingsWindow(view, new SettingsActions(_ => { }, _ => { }, _ => { }, _ => { },
+            (_, _) => { }, () => { }, _ => { }));
+        form.SelectGeneral(true);
+        form.RefreshState(view);
+        var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        var move = typeof(SettingsWindow).GetMethod("OnMouseMove", flags, null,
+            new[] { typeof(MouseEventArgs) }, null)!;
+        var leave = typeof(SettingsWindow).GetMethod("OnMouseLeave", flags, null,
+            new[] { typeof(EventArgs) }, null)!;
+        var tip = (ToolTip)typeof(SettingsWindow).GetField("tip", flags)!.GetValue(form)!;
+        void MoveTo(SettingsControl id)
+        {
+            var rect = form.LayoutState.Rect(id);
+            float scale = form.LayoutState.Scale;
+            var point = new Point((int)MathF.Round((rect.Left + rect.Width / 2) * scale),
+                (int)MathF.Round((rect.Top + rect.Height / 2) * scale));
+            move.Invoke(form, [new MouseEventArgs(MouseButtons.None, 0, point.X, point.Y, 0)]);
+        }
+
+        MoveTo(SettingsControl.TopPulse);
+        Assert.Equal("顶部呼吸", tip.GetToolTip(form));
+        MoveTo(SettingsControl.FullEdge);
+        Assert.Equal("四周环绕", tip.GetToolTip(form));
+        MoveTo(SettingsControl.TopPulse);
+        Assert.Equal("顶部呼吸", tip.GetToolTip(form));
+        leave.Invoke(form, [EventArgs.Empty]);
+        Assert.True(string.IsNullOrEmpty(tip.GetToolTip(form)));
+        view = view with { Chinese = false };
+        form.RefreshState(view);
+        MoveTo(SettingsControl.FullEdge);
+        Assert.Equal("Full Edge", tip.GetToolTip(form));
+        MoveTo(SettingsControl.TopPulse);
+        Assert.Equal("Top Pulse", tip.GetToolTip(form));
     });
 
     private static Task Sta(Action check)

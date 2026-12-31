@@ -2,7 +2,10 @@ namespace Hooto.Settings;
 
 internal sealed record GlowPreset(string English, string Name, int Color);
 
-internal sealed record GlowOptions(bool Enabled = true, int Selected = 0, int? RandomRgb = null)
+internal enum GlowStyle { TopPulse, FullEdge }
+
+internal sealed record GlowOptions(bool Enabled = true, int Selected = 0, int? RandomRgb = null,
+    GlowStyle Style = GlowStyle.TopPulse)
 {
     internal static readonly GlowPreset[] Presets = [
         new("Teal","松石青",0x00997E),

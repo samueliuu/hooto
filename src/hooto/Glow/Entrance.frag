@@ -34,6 +34,7 @@ uniform float uEdgeBoost;
 uniform float uVeil;
 // uSettle is settle progress, lamp handoff, lamp amount, overall opacity.
 uniform vec4 uSettle;
+uniform float uTopDepth;
 
 float grain(vec2 p) {
   vec2 q = fract(p * vec2(0.3183099, 0.3678794)) + 0.1;
@@ -209,7 +210,7 @@ void main() {
   float settleMix = smoothstep(0.0, 1.0, uSettle.x * 1.55 - 0.55 * (1.0 - pos.y));
   float spread = mix(1.6, 0.202, uSettle.y);
   float taper = 1.0 - smoothstep(spread * 0.42, spread, edgeX);
-  float top = 1.0 - smoothstep(0.0, mix(11.0, 4.95, uSettle.y), pixelY);
+  float top = 1.0 - smoothstep(0.0, uTopDepth, pixelY);
   float lampAlpha = top * taper * 0.56;
   vec4 lamp = vec4(uCoreTint.rgb * lampAlpha, lampAlpha);
   vec4 result = mix(wave, lamp, settleMix);

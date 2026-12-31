@@ -1,58 +1,31 @@
 using Hooto.Settings;
+using Id = Hooto.Tray.SettingsControl;
 
 namespace Hooto.Tray;
 
 internal sealed partial class SettingsWindow
 {
-    const int Dice = GlowOptions.RandomSlot;
-    const float X0 = 143, Pitch = 28, Y = 319;
-    readonly Bitmap wheel = Hue.Ring();
-    int index => _view.Options.Glow.Slot;
-    int roll => _view.Options.Glow.RandomRgb ?? -1;
-    int over = -1;
+    private readonly Bitmap wheel = Hue.Ring();
+    private static readonly Id[] ColorSlots =
+        [Id.GlowTeal, Id.GlowSky, Id.GlowViolet, Id.GlowBerry, Id.GlowGold, Id.GlowRandom];
 
-    int SlotAt(PointF p) =>
-        _page == SettingsPage.General && !MenuOpen && p.Y >= Y-18 && p.Y < Y+18 &&
-        p.X >= X0 - Pitch / 2 && p.X < X0 + Pitch * (Dice + .5f)
-            ? (int)((p.X - X0 + Pitch / 2) / Pitch) : -1;
-
-    internal bool PickerDown(PointF p)
+    private static void BuildColorPicker(SettingsLayout layout)
     {
-        int id = SlotAt(p);
-        if (id < 0) return false;
-        Dismiss();
-        PickerLeave();
-        var glow = _view.Options.Glow;
-        if (id == Dice) glow = glow with { RandomRgb = Hue.Draw(glow.Rgb) };
-        _actions.Glow?.Invoke(glow with { Selected = id });
-        Redraw();
-        return true;
-    }
-
-    internal string? PickerHint(int id) =>
-        id == Dice ? Tr("点击随机换色", "Click for a random color") : null;
-
-    void PickerLeave()
-    {
-        over = -1;
-        tip.SetToolTip(this, null);
-        hintKind = TooltipKind.None;
-        Invalidate();
-    }
-
-    bool PickerMove(PointF p)
-    {
-        int id = SlotAt(p);
-        if (id != over)
+        var button = layout.Rect(Id.GlowColor);
+        const int pitch = 29;
+        var menu = new RectangleF(button.Right - 155, button.Bottom + 3, pitch * ColorSlots.Length + 16, 42);
+        layout.Popup = menu;
+        for (int i = 0; i < ColorSlots.Length; i++)
         {
-            over = id;
-            _hover = SettingsControl.None;
-            hintKind = TooltipKind.None;
-            tip.SetToolTip(this, PickerHint(id));
-            Invalidate();
+            var rect = new RectangleF(menu.X + 8 + pitch * i, menu.Y + 5, pitch, 32);
+            layout.Entries.Add(new MenuEntry(ColorSlots[i], rect));
         }
-        if (id < 0) return false;
-        Cursor = Cursors.Hand;
-        return true;
+    }
+
+    private void PickColor(int slot)
+    {
+        var glow = _view.Options.Glow;
+        if (slot == GlowOptions.RandomSlot) glow = glow with { RandomRgb = Hue.Draw(glow.Rgb) };
+        _actions.Glow?.Invoke(glow with { Selected = slot });
     }
 }

@@ -17,7 +17,8 @@ public sealed class GlowTests
         Assert.True(original.Preferences.AltTakeover);
         Assert.True(original.Glow.Enabled);
         Assert.Equal(0x00997E, original.Glow.Rgb);
-        var changed = original with { Glow = new GlowOptions(false, 5, 0x518782) };
+        Assert.Equal(GlowStyle.TopPulse, original.Glow.Style);
+        var changed = original with { Glow = new GlowOptions(false, 5, 0x518782, GlowStyle.FullEdge) };
         store.Save(changed);
         var result = store.Load();
         Assert.Equal(changed, result);
@@ -43,12 +44,46 @@ public sealed class GlowTests
     }
 
     [Fact]
+    public void UnknownStyleDoesNotResetOtherPreferences()
+    {
+        var file = Path.Combine(Directory.CreateTempSubdirectory("hooto-glow-").FullName, "settings.json");
+        File.WriteAllText(file, """{"Mode":"Universal","Preferences":{},"Glow":{"Style":"future","Selected":2,"Enabled":false}}""");
+        Assert.Equal(new GlowOptions(false, 2), new SettingsStore(file).Load().Glow);
+    }
+
+    [Fact]
     public void TopLightTakesOverGradually()
     {
-        Assert.Equal(0f, GlowFrame.LampBlend(25));
-        Assert.Equal(.5f, GlowFrame.LampBlend(27.5));
-        Assert.Equal(1f, GlowFrame.LampBlend(30));
-        Assert.Equal(1f, GlowFrame.LampBlend(7200));
+        static GlowMotion At(double time) => GlowMotion.At(time, GlowStyle.TopPulse, 1);
+        Assert.Equal(0f, At(15).Gather);
+        Assert.Equal(1f, At(15).EdgePulse);
+        Assert.Equal(.5f, At(20).EdgePulse);
+        Assert.Equal(.5f, At(20).TopPulse);
+        Assert.Equal(0f, At(25).EdgePulse);
+        Assert.Equal(1f, At(25).TopPulse);
+        Assert.Equal(0f, At(25).Lamp);
+        Assert.Equal(.5f, At(27.5).Lamp);
+        Assert.Equal(1f, At(30).Lamp);
+        Assert.Equal(1f, At(7200).Lamp);
+    }
+
+    [Fact]
+    public void WaveRemainsInMotionAndReactsWithoutReplayingEntry()
+    {
+        foreach (var t in new[] { 0, .5, 1.15, 2, 15 })
+            Assert.Equal(GlowMotion.At(t, GlowStyle.TopPulse, 1), GlowMotion.At(t, GlowStyle.FullEdge, 1));
+        Assert.Equal(0, GlowMotion.At(1, GlowStyle.FullEdge, 1).Voice);
+        foreach (var t in new[] { 20, 27, 30, 90, 7200 })
+        {
+            var quiet = GlowMotion.At(t, GlowStyle.FullEdge);
+            var loud = GlowMotion.At(t, GlowStyle.FullEdge, 1);
+            Assert.Equal(t, loud.Travel);
+            Assert.Equal(0, loud.Gather);
+            Assert.Equal(0, loud.Lamp);
+            Assert.Equal(0, loud.WaveAlpha);
+            Assert.True(loud.HaloWidth > quiet.HaloWidth && loud.Boost > quiet.Boost);
+            Assert.Equal(loud.Travel, quiet.Travel);
+        }
     }
 
     [Fact]
