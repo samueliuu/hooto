@@ -8,13 +8,31 @@ namespace Hooto.Tray;
 internal sealed partial class SettingsWindow
 {
     private double faceSeconds;
-    private Rectangle FaceArea => Rectangle.Ceiling(new RectangleF(8*_scale, 8*_scale, 29*_scale, 29*_scale));
+    internal static Rectangle FaceArea(float scale) =>
+        Rectangle.Ceiling(new RectangleF(8*scale, 8*scale, 29*scale, 29*scale));
+
+    internal void DrawFace(Graphics g, float scale)
+    {
+        float size = _view.Face == FaceState.On ? 25 : 19;
+        float offset = (45 - size) / 2;
+        var bounds = new RectangleF(offset*scale, offset*scale, size*scale, size*scale);
+        _face.Draw(g, _view.Face, faceSeconds, Rectangle.Round(bounds));
+    }
 
     internal void AnimateFace(double seconds)
     {
         faceSeconds = seconds;
         if (Visible && WindowState != FormWindowState.Minimized && _view.Face != FaceState.Fault)
-            Invalidate(FaceArea);
+        {
+            Invalidate(FaceArea(_scale));
+            RefreshDialogFaces();
+        }
+    }
+
+    private void RefreshDialogFaces()
+    {
+        foreach (var window in OwnedForms)
+            if (window is SettingsDialog dialog) dialog.Invalidate(FaceArea(dialog.DeviceDpi / 96f));
     }
 
     protected override void OnPaint(PaintEventArgs e)
@@ -30,11 +48,10 @@ internal sealed partial class SettingsWindow
 
         float D(float x) => x * _scale;
         RectangleF Pixels(RectangleF r) => new(D(r.X),D(r.Y),D(r.Width),D(r.Height));
-        var logo = _view.Face == FaceState.On ? new RectangleF(10,10,25,25) : new RectangleF(13,13,19,19);
-        _face.Draw(g,_view.Face,faceSeconds,Rectangle.Round(Pixels(logo)));
-        if (FaceArea.Contains(e.ClipRectangle)) return;
+        DrawFace(g, _scale);
+        if (FaceArea(_scale).Contains(e.ClipRectangle)) return;
 
-        void Panel(RectangleF rect, float radius, Color fill, Color? edge = null)
+        void Panel(RectangleF rect, float radius, Color fill, Color? edge = null, float edgeWidth = 1)
         {
             using var shape = new GraphicsPath();
             shape.AddRoundedRectangle(Pixels(rect),new SizeF(D(radius*2),D(radius*2)));
@@ -42,7 +59,7 @@ internal sealed partial class SettingsWindow
             g.FillPath(brush,shape);
             if (edge is { } stroke)
             {
-                using var pen = new Pen(stroke,Math.Max(1,_scale));
+                using var pen = new Pen(stroke,Math.Max(1,D(edgeWidth)));
                 g.DrawPath(pen,shape);
             }
         }
@@ -117,26 +134,22 @@ internal sealed partial class SettingsWindow
             if (text != null)
                 Label(text,new(ContentLeft,r.Y,r.X-ContentLeft-4,r.Height),f.Body,c.Ink);
             Panel(r,6,c.Paper,Focus(id)?c.Dim:c.Stroke);
-            float inset=9;
-            if (id is Id.ControlKey or Id.MouseControl)
+            using var pen=new Pen(c.Dim,D(1));
+            bool mouse=id==Id.MouseControl;
+            float x=r.X+14;
+            if (mouse)
             {
-                using var pen=new Pen(c.Dim,D(1));
-                bool mouse=id==Id.MouseControl;
-                float x=r.X+14;
-                if (mouse)
-                {
-                    g.DrawRoundedRectangle(pen,Pixels(new(x-5,y-7,10,14)),new SizeF(D(10),D(10)));
-                    Line(x,y-4,x,y-2,c.Dim);
-                }
-                else
-                {
-                    g.DrawRoundedRectangle(pen,Pixels(new(x-8,y-5.5f,16,11)),new SizeF(D(4),D(4)));
-                    for (int col=-2;col<=2;col++)
-                        for (int row=0;row<2;row++) Dot(x+col*2.7f,y-2.5f+row*2.6f,.65f,c.Dim);
-                    Line(x-3,y+3,x+3,y+3,c.Dim);
-                }
-                inset=mouse?24:27;
+                g.DrawRoundedRectangle(pen,Pixels(new(x-5,y-7,10,14)),new SizeF(D(10),D(10)));
+                Line(x,y-4,x,y-2,c.Dim);
             }
+            else
+            {
+                g.DrawRoundedRectangle(pen,Pixels(new(x-8,y-5.5f,16,11)),new SizeF(D(4),D(4)));
+                for (int col=-2;col<=2;col++)
+                    for (int row=0;row<2;row++) Dot(x+col*2.7f,y-2.5f+row*2.6f,.65f,c.Dim);
+                Line(x-3,y+3,x+3,y+3,c.Dim);
+            }
+            float inset=mouse?24:27;
             float available=r.Width-inset-18;
             Label(key,new(r.X+inset,r.Y,available,r.Height),MeasureWidth(key,f.Key)>available?f.Micro:f.Key,c.Ink);
             Arrow(r.Right-10,y);
@@ -169,16 +182,12 @@ internal sealed partial class SettingsWindow
                 float x=r.X+r.Width/2, y=r.Y+r.Height/2;
                 var ink=selected?tint:c.Dim;
                 var screen=new RectangleF(x-11,y-7,22,14);
-                if (style==GlowStyle.TopPulse)
+                bool top=style==GlowStyle.TopPulse;
+                Panel(screen,3,Color.Transparent,top?Palette.Blend(c.Dim,c.Paper,.3f):ink,top?1:2);
+                if (top)
                 {
-                    Panel(screen,3,Color.Transparent,Palette.Blend(c.Dim,c.Paper,.3f));
                     if (selected) Line(x-7,y-6,x+7,y-6,Palette.Alpha(ink,42),4);
                     Line(x-7,y-7,x+7,y-7,ink,2);
-                }
-                else
-                {
-                    using var pen=new Pen(ink,D(2));
-                    g.DrawRoundedRectangle(pen,Pixels(screen),new SizeF(D(3),D(3)));
                 }
             }
             Segment(Id.TopPulse,GlowStyle.TopPulse);
@@ -198,14 +207,6 @@ internal sealed partial class SettingsWindow
                 Label(Tr("无人说话且无键鼠操作","No speech, keyboard"),new(ContentLeft,y+(IsChinese?1:-5),116,16),f.Micro,c.Dim);
                 if (!IsChinese) Label("or mouse activity",new(ContentLeft,y+10,116,16),f.Micro,c.Dim);
             }
-            if (_editingUnit==(pause?DurationUnit.Pause:DurationUnit.Idle) && l.DurationEdit is { } edit)
-            {
-                Panel(edit.Input,6,c.Paper,c.Keyline);
-                Center(edit.UnitText,edit.Unit,f.Key,c.Dim);
-                Choice(Id.CustomApply,"✓",true);
-                Choice(Id.CustomCancel,"×",false);
-                return;
-            }
             int value=pause?prefs.SilenceSeconds:prefs.IdleMinutes;
             var ids=pause?PausePresetIds:IdlePresetIds;
             int[] presets=pause?[3,5,8]:[5,10,30];
@@ -217,6 +218,38 @@ internal sealed partial class SettingsWindow
             Panel(r,6,custom?c.Wash:Focus(id)?c.Hover:c.Paper,custom?c.Accent:c.Keyline);
             Center(custom?value+unit:Tr("自定义","Custom"),new(r.X,r.Y,r.Width-12,r.Height),f.Key,custom?c.Accent:c.Ink);
             Arrow(r.Right-10,y);
+        }
+        void DurationPopup(DurationEditLayout edit)
+        {
+            Panel(edit.Stepper,6,c.Paper,c.Keyline);
+            Center(edit.UnitText,edit.Unit,f.Key,c.Dim);
+            foreach (var item in l.Entries)
+            {
+                var r=item.Bounds;
+                float x=r.X+r.Width/2, y=r.Y+r.Height/2;
+                if (item.Id==Id.CustomInput)
+                {
+                    Line(r.Left,y-7,r.Left,y+7,c.Stroke);
+                    Line(r.Right,y-7,r.Right,y+7,c.Stroke);
+                    continue;
+                }
+                if (Focus(item.Id)) Panel(RectangleF.Inflate(r,-2,-2),5,c.Hover);
+                if (item.Id==Id.CustomApply)
+                {
+                    Line(x-5,y,x-2,y+3,c.Accent,1.8f);
+                    Line(x-2,y+3,x+5,y-4,c.Accent,1.8f);
+                }
+                else if (item.Id==Id.CustomCancel)
+                {
+                    Line(x-4,y-4,x+4,y+4,c.Dim,1.5f);
+                    Line(x-4,y+4,x+4,y-4,c.Dim,1.5f);
+                }
+                else
+                {
+                    Line(x-4,y,x+4,y,c.Ink,1.4f);
+                    if (item.Id==Id.CustomMore) Line(x,y-4,x,y+4,c.Ink,1.4f);
+                }
+            }
         }
         void Gestures()
         {
@@ -386,7 +419,7 @@ internal sealed partial class SettingsWindow
         ThemeIcon(_view.Options.Theme,theme.X+14,footerY);
         Arrow(theme.Right-10,footerY);
         Center(VersionText,l.Rect(Id.FooterVersion),f.Small,Focus(Id.FooterVersion)?c.Accent:c.Dim);
-        if (_focus!=Id.None && l.Rects.TryGetValue(_focus,out var target))
+        if (l.DurationEdit==null && _focus!=Id.None && l.Rects.TryGetValue(_focus,out var target))
             Panel(RectangleF.Inflate(target,2,2),6,Color.Transparent,c.Accent);
         if (l.Popup is { } popup)
         {
@@ -397,6 +430,7 @@ internal sealed partial class SettingsWindow
                 Panel(shadow,9+i,Color.FromArgb((c.Dark?3:1)*(10-i),12,13,22));
             }
             Panel(popup,9,c.Paper,c.Keyline);
+            if (l.DurationEdit is { } edit) { DurationPopup(edit); return; }
             if (_popup == PopupKind.GlowColors)
             {
                 float x=l.Rect(Id.GlowColor).X+13;

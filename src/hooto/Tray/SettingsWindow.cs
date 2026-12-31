@@ -20,13 +20,22 @@ internal sealed partial class SettingsWindow : Form
     private float _scale;
     private SettingsPage _page;
     private PopupKind _popup;
-    private DurationUnit _editingUnit;
+    private int wheelRemainder;
+    private bool EditingDuration => _popup is PopupKind.PauseDuration or PopupKind.IdleDuration;
+    private (int Current, int Min, int Max) Duration => _popup == PopupKind.PauseDuration
+        ? (_view.Options.Preferences.SilenceSeconds, 3, 10)
+        : (_view.Options.Preferences.IdleMinutes, 1, 60);
     private readonly TextBox input = new() { BorderStyle = BorderStyle.None, MaxLength = 2,
         TextAlign = HorizontalAlignment.Center, Visible = false };
     private Id _hover, _focus, pressed;
+    private MouseButtons pressedButton;
     private ChartBand? _hoverBand;
     private readonly ToolTip tip = new() { InitialDelay = 320, ReshowDelay = 100, AutoPopDelay = 7500 };
     private TooltipKind hintKind;
+    private const TextFormatFlags TipFormat = TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
+    private string DurationHint => _popup == PopupKind.PauseDuration
+        ? Tr("请输入 3 到 10 秒","Enter 3 to 10 seconds")
+        : Tr("请输入 1 到 60 分钟","Enter 1 to 60 minutes");
     private Point? drag;
 
     private bool IsChinese => _view.Chinese;
@@ -47,12 +56,6 @@ internal sealed partial class SettingsWindow : Form
         _ => MouseLabel(_view.Options.MouseKey)
     };
     private string Tr(string zh, string en) => IsChinese ? zh : en;
-    private string FormatKey(string value) => value switch
-    {
-        "Right Ctrl" => Tr("右 Ctrl", value),
-        "Right Alt" => Tr("右 Alt", value),
-        _ => value
-    };
     private static string VersionText => "v" + typeof(SettingsWindow).Assembly.GetName().Version!.ToString(3);
 
     internal SettingsWindow(SettingsView view, SettingsActions actions)
@@ -66,7 +69,26 @@ internal sealed partial class SettingsWindow : Form
         Text = "hooto";
         Icon = brandIcon;
         ApplyPalette(view.Dark);
+        tip.OwnerDraw = true;
+        tip.Popup += (_, e) =>
+        {
+            string text = e.AssociatedControl == input ? DurationHint : tip.GetToolTip(this) ?? "";
+            var size = TextRenderer.MeasureText(text, ScaledFont(_fonts.Tooltip), new Size((int)(300 * _scale), int.MaxValue), TipFormat);
+            e.ToolTipSize = size + new Size((int)(18 * _scale), (int)(12 * _scale));
+        };
+        tip.Draw += (_, e) =>
+        {
+            var r = e.Bounds;
+            e.Graphics.Clear(_palette.Paper);
+            ControlPaint.DrawBorder(e.Graphics, r, _palette.Keyline, ButtonBorderStyle.Solid);
+            r.Inflate(-(int)(9 * _scale), -(int)(6 * _scale));
+            TextRenderer.DrawText(e.Graphics, e.ToolTipText, ScaledFont(_fonts.Tooltip), r, _palette.Ink, TipFormat);
+        };
         input.KeyPress += (_, e) => e.Handled = !char.IsControl(e.KeyChar) && !char.IsAsciiDigit(e.KeyChar);
+        input.TextChanged += (_, _) => { if (input.Visible) tip.Hide(input); };
+        input.MouseDown += (_, _) => { _focus = Id.None; Invalidate(); };
+        input.MouseWheel += (_, e) => DurationWheel(e, new Point(input.Left + e.X, input.Top + e.Y));
+        MouseWheel += (_, e) => DurationWheel(e, e.Location);
         Controls.Add(input);
         FitDpi(DeviceDpi);
         edge = new WindowEdge(this);
@@ -78,6 +100,7 @@ internal sealed partial class SettingsWindow : Form
         BackColor = _palette.Soft;
         input.BackColor = _palette.Paper;
         input.ForeColor = _palette.Ink;
+        foreach (var dialog in OwnedForms.OfType<SettingsDialog>()) dialog.ApplyPalette(_palette);
     }
 
     private Font ScaledFont(Font font)
@@ -130,7 +153,9 @@ internal sealed partial class SettingsWindow : Form
             _view.Options.MouseKey != view.Options.MouseKey || _view.ControlKey != view.ControlKey)
             Hint(TooltipKind.None);
         if (view.Dark != _palette.Dark) ApplyPalette(view.Dark);
+        bool faceChanged = _view.Face != view.Face;
         _view = view;
+        if (faceChanged) RefreshDialogFaces();
         input.Font = ScaledFont(_fonts.Body);
         Redraw();
     }
@@ -149,31 +174,48 @@ internal sealed partial class SettingsWindow : Form
     private void Dismiss()
     {
         Hint(TooltipKind.None);
-        if (_popup == PopupKind.GlowColors) _hover = _focus = Id.None;
+        if (_popup == PopupKind.GlowColors || EditingDuration) _hover = _focus = Id.None;
+        if (input.Visible) tip.Hide(input);
         _popup = PopupKind.None;
-        _editingUnit = DurationUnit.None;
+        wheelRemainder = 0;
         input.Visible = false;
     }
 
-    private void Edit(DurationUnit unit)
+    private void Edit(PopupKind kind)
     {
-        Dismiss();
-        _editingUnit = unit;
-        var prefs = _view.Options.Preferences;
-        input.Text = (unit == DurationUnit.Pause ? prefs.SilenceSeconds : prefs.IdleMinutes).ToString();
+        _popup = kind;
+        input.Text = Duration.Current.ToString();
         Redraw();
         input.Visible = true;
         input.Focus();
         input.SelectAll();
     }
 
+    private void DurationWheel(MouseEventArgs e, Point point)
+    {
+        if (e is HandledMouseEventArgs { Handled: true } || _layout.DurationEdit is not { } edit ||
+            !edit.Stepper.Contains(Logical(point))) return;
+        if (e is HandledMouseEventArgs handled) handled.Handled = true;
+        int steps = Math.DivRem(wheelRemainder + e.Delta, SystemInformation.MouseWheelScrollDelta, out wheelRemainder);
+        if (steps != 0) StepDuration(steps);
+    }
+
+    private void StepDuration(int steps)
+    {
+        var (current, min, max) = Duration;
+        if (int.TryParse(input.Text, out int value)) current = value;
+        input.Text = Math.Clamp(current + steps, min, max).ToString();
+        input.SelectionStart = input.TextLength;
+        input.Focus();
+    }
+
     private void ApplyDuration()
     {
-        bool pause = _editingUnit == DurationUnit.Pause;
-        if (!int.TryParse(input.Text, out int n) || (pause ? n is <3 or >10 : n is <1 or >60))
+        bool pause = _popup == PopupKind.PauseDuration;
+        var (_, min, max) = Duration;
+        if (!int.TryParse(input.Text, out int n) || n < min || n > max)
         {
-            tip.Show(pause ? Tr("请输入 3 到 10 秒","Enter 3 to 10 seconds") :
-                Tr("请输入 1 到 60 分钟","Enter 1 to 60 minutes"), input, 0, input.Height+3, 2500);
+            tip.Show(DurationHint, input, 0, input.Height+3, 2500);
             input.Focus();
             input.SelectAll();
             return;
@@ -188,8 +230,16 @@ internal sealed partial class SettingsWindow : Form
     {
         var p = _view.Options.Preferences;
         var shortcut = _popup;
-        if (id == Id.CustomApply) { ApplyDuration(); return; }
-        if (id == Id.CustomInput) { input.Focus(); return; }
+        if (EditingDuration)
+        {
+            switch (id)
+            {
+                case Id.CustomLess: StepDuration(-1); return;
+                case Id.CustomMore: StepDuration(1); return;
+                case Id.CustomInput: input.Focus(); input.SelectAll(); return;
+                case Id.CustomApply: ApplyDuration(); return;
+            }
+        }
         Dismiss();
         if (shortcut == PopupKind.GlowColors)
         {
@@ -233,8 +283,8 @@ internal sealed partial class SettingsWindow : Form
                 _actions.Post(new Configure(p with { SilenceSeconds = id == Id.PausePreset3 ? 3 : id == Id.PausePreset5 ? 5 : 8 })); break;
             case Id.IdlePreset5: case Id.IdlePreset10: case Id.IdlePreset30:
                 _actions.Post(new Configure(p with { IdleMinutes = id == Id.IdlePreset5 ? 5 : id == Id.IdlePreset10 ? 10 : 30 })); break;
-            case Id.PauseEdit: Edit(DurationUnit.Pause); return;
-            case Id.IdleEdit: Edit(DurationUnit.Idle); return;
+            case Id.PauseEdit: Edit(PopupKind.PauseDuration); return;
+            case Id.IdleEdit: Edit(PopupKind.IdleDuration); return;
             case Id.SoundSwitch: _actions.Post(new Configure(p with { Sounds = !p.Sounds })); break;
             case Id.StartupSwitch: _actions.Login(!_view.Startup); break;
             case Id.AutoListenSwitch: _actions.AutoListen(!_view.Options.AutoListen); break;
@@ -269,8 +319,10 @@ internal sealed partial class SettingsWindow : Form
         {
             TooltipKind.TopPulse => Tr("顶部呼吸","Top Pulse"),
             TooltipKind.FullEdge => Tr("四周环绕","Full Edge"),
-            TooltipKind.GlowRandom => Tr("点击随机换色","Click for a random color"),
+            TooltipKind.GlowRandom => Tr("点击随机换色，右击换色不收起","Click for a random color, or right-click to keep open"),
             TooltipKind.Theme => Tr("外观","Appearance"),
+            TooltipKind.Version => Tr("点击检查更新","Click to check for updates"),
+            TooltipKind.Dictation => _view.DictationKey,
             TooltipKind.Control => _view.ControlKey,
             TooltipKind.Mouse => MouseLabel(_view.Options.MouseKey),
             TooltipKind.Manual => Tr($"按一下 {_view.DictationKey}，本句改为手动。再按结束，下一句恢复自动。",
@@ -288,12 +340,14 @@ internal sealed partial class SettingsWindow : Form
     protected override void OnMouseDown(MouseEventArgs e)
     {
         base.OnMouseDown(e);
-        if (e.Button != MouseButtons.Left) return;
         var point = Logical(e.Location);
+        if (e.Button != MouseButtons.Left && (e.Button != MouseButtons.Right || _popup != PopupKind.GlowColors)) return;
+        pressedButton = e.Button;
         pressed = Hit(point);
         _focus = Id.None;
         if (pressed != Id.None) return;
-        if (MenuOpen || input.Visible) { Dismiss(); Redraw(); return; }
+        if (e.Button == MouseButtons.Right || _layout.Popup?.Contains(point) == true) return;
+        if (MenuOpen) { Dismiss(); Redraw(); return; }
         if (point.Y <= 44) drag = e.Location;
     }
 
@@ -303,7 +357,13 @@ internal sealed partial class SettingsWindow : Form
         drag = null;
         var id = pressed;
         pressed = Id.None;
-        if (e.Button == MouseButtons.Left && id != Id.None && Hit(Logical(e.Location)) == id) InvokeItem(id);
+        if (e.Button != pressedButton || id == Id.None || Hit(Logical(e.Location)) != id) return;
+        if (e.Button == MouseButtons.Left) InvokeItem(id);
+        else if (e.Button == MouseButtons.Right && _popup == PopupKind.GlowColors)
+        {
+            int slot = Array.IndexOf(ColorSlots, id);
+            if (slot >= 0) PickColor(slot);
+        }
     }
 
     protected override void OnMouseMove(MouseEventArgs e)
@@ -316,7 +376,7 @@ internal sealed partial class SettingsWindow : Form
         }
         var point = Logical(e.Location);
         Id id = Hit(point);
-        Cursor = id != Id.None && id != Id.HoldGesture ? Cursors.Hand : Cursors.Default;
+        Cursor = id == Id.CustomInput ? Cursors.IBeam : id != Id.None && id != Id.HoldGesture ? Cursors.Hand : Cursors.Default;
         Hint(id == Id.GlowRandom ? TooltipKind.GlowRandom : MenuOpen ? TooltipKind.None :
             _layout.TooltipAnchors.FirstOrDefault(k => k.Value.Any(r => r.Contains(point))).Key);
         var band = _layout.Chart.Bands.FirstOrDefault(b => b.Area.Contains(point));
@@ -347,11 +407,15 @@ internal sealed partial class SettingsWindow : Form
     {
         if (keyData == Keys.Escape)
         {
-            if (MenuOpen || input.Visible) { Dismiss(); Redraw(); }
+            if (MenuOpen) { Dismiss(); Redraw(); }
             else Close();
             return true;
         }
-        if (input.Visible && keyData == Keys.Enter) { ApplyDuration(); return true; }
+        if (EditingDuration)
+        {
+            if (keyData is Keys.Up or Keys.Down) { StepDuration(keyData == Keys.Up ? 1 : -1); return true; }
+            if (keyData == Keys.Enter && _focus is Id.None or Id.CustomInput) { ApplyDuration(); return true; }
+        }
         if (_popup == PopupKind.GlowColors && keyData is Keys.Left or Keys.Right)
             keyData = keyData == Keys.Left ? Keys.Up : Keys.Down;
         if (keyData is Keys.Tab or (Keys.Shift | Keys.Tab) or Keys.Up or Keys.Down)

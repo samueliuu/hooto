@@ -1,13 +1,9 @@
-using System.Drawing.Drawing2D;
 using Shortcut = Hooto.Settings.Shortcut;
 
 namespace Hooto.Tray;
 
-internal sealed class ShortcutDialog : Form, IMessageFilter
+internal sealed class ShortcutDialog : SettingsDialog, IMessageFilter
 {
-    private readonly WindowEdge edge;
-    private readonly Label hint;
-    private readonly Button save;
     private readonly Shortcut other;
     private readonly bool chinese;
     private readonly HashSet<Keys> down = [];
@@ -15,96 +11,12 @@ internal sealed class ShortcutDialog : Form, IMessageFilter
     internal Shortcut? Value { get; private set; }
 
     internal ShortcutDialog(bool chinese, Shortcut other, bool dark)
+        : base(chinese, dark, chinese ? "设置快捷键" : "Set shortcut",
+            chinese ? "请按下一个键或组合键" : "Press a key or key combination", canCancel: true)
     {
         this.chinese = chinese;
         this.other = other;
-        Text = chinese ? "设置快捷键" : "Set shortcut";
-        FormBorderStyle = FormBorderStyle.None;
-        DoubleBuffered = true;
-        MinimizeBox = MaximizeBox = ShowInTaskbar = false;
-        StartPosition = FormStartPosition.CenterParent;
-        AutoScaleDimensions = new SizeF(96,96);
-        AutoScaleMode = AutoScaleMode.Dpi;
-        ClientSize = new Size(336,164);
-        var colors = Palette.For(dark);
-        BackColor = colors.Soft;
-        ForeColor = colors.Ink;
-        var title = new DialogLabel(colors) { Bounds = new Rectangle(18,10,280,26), Text = Text,
-            TextAlign = ContentAlignment.MiddleLeft };
-        Point anchor = default;
-        title.MouseDown += (_, e) => anchor = e.Location;
-        title.MouseMove += (_, e) =>
-        {
-            if (e.Button == MouseButtons.Left && title.Capture)
-                Location = new Point(Left + e.X - anchor.X, Top + e.Y - anchor.Y);
-        };
-        var close = new ActionButton(colors) { Bounds = new Rectangle(295,9,28,28), Text = "×",
-            TabStop = false, AccessibleName = chinese ? "关闭" : "Close", DialogResult = DialogResult.Cancel };
-        hint = new DialogLabel(colors) { Bounds = new Rectangle(18,44,300,54), TextAlign = ContentAlignment.MiddleCenter,
-            BackColor = colors.Paper, Text = chinese ? "请按下一个键或组合键" : "Press a key or key combination" };
-        save = new ActionButton(colors, true) { Bounds = new Rectangle(232,114,86,32), Enabled=false,
-            DialogResult = DialogResult.OK, Text = chinese ? "保存" : "Save" };
-        var cancel = new ActionButton(colors) { Bounds = new Rectangle(136,114,86,32), DialogResult = DialogResult.Cancel,
-            Text = chinese ? "取消" : "Cancel" };
-        Controls.AddRange([title, hint, save, cancel, close]);
-        edge = new WindowEdge(this);
-        CancelButton = cancel;
-        AcceptButton = save;
-    }
-
-    protected override void Dispose(bool disposing)
-    {
-        if (disposing) edge.Dispose();
-        base.Dispose(disposing);
-    }
-
-    private sealed class DialogLabel(Palette colors) : Label
-    {
-        protected override void OnPaint(PaintEventArgs e)
-        {
-            var g = e.Graphics;
-            g.Clear(colors.Soft);
-            bool center = TextAlign == ContentAlignment.MiddleCenter;
-            if (center)
-            {
-                g.SmoothingMode = SmoothingMode.AntiAlias;
-                using var path = new GraphicsPath();
-                float diameter = 16 * DeviceDpi / 96f;
-                path.AddRoundedRectangle(new Rectangle(0,0,Width-1,Height-1), new SizeF(diameter,diameter));
-                using var brush = new SolidBrush(colors.Paper);
-                g.FillPath(brush,path);
-                using var pen = new Pen(colors.Stroke);
-                g.DrawPath(pen,path);
-            }
-            FontSet.DrawLabel(g,Text,Font,ClientRectangle,colors.Ink,
-                center ? TextFormatFlags.HorizontalCenter : TextFormatFlags.Left);
-        }
-    }
-
-    private sealed class ActionButton(Palette colors, bool primary = false) : Button
-    {
-        protected override void OnPaint(PaintEventArgs e)
-        {
-            var g = e.Graphics;
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.Clear(colors.Soft);
-            bool hover = ClientRectangle.Contains(PointToClient(Cursor.Position));
-            var color = !Enabled ? colors.TabBackground : primary ? colors.SwitchOn :
-                hover ? colors.Hover : TabStop ? colors.Paper : colors.Soft;
-            if (Enabled && primary && hover) color = Palette.Blend(color, Color.Black, .12f);
-            using var path = new GraphicsPath();
-            float diameter = 14 * DeviceDpi / 96f;
-            path.AddRoundedRectangle(new Rectangle(1,1,Width-2,Height-2), new SizeF(diameter,diameter));
-            using var brush = new SolidBrush(color);
-            g.FillPath(brush,path);
-            if (Focused && ShowFocusCues)
-            {
-                using var pen = new Pen(colors.Ink);
-                g.DrawPath(pen,path);
-            }
-            FontSet.DrawLabel(g,Text,Font,ClientRectangle,!Enabled ? colors.Dim : primary ? Color.White : colors.Ink,
-                TextFormatFlags.HorizontalCenter);
-        }
+        accept.Enabled = false;
     }
 
     protected override void OnShown(EventArgs e)
@@ -155,7 +67,7 @@ internal sealed class ShortcutDialog : Form, IMessageFilter
                     };
             candidate = new Shortcut(key, modifiers);
             Value = null;
-            save.Enabled = false;
+            accept.Enabled = false;
             hint.Text = candidate.Label(chinese);
         }
         else if (down.Remove(key) && down.Count == 0 && candidate is { } captured)
@@ -167,7 +79,7 @@ internal sealed class ShortcutDialog : Form, IMessageFilter
             else
             {
                 Value = captured;
-                save.Enabled = true;
+                accept.Enabled = true;
             }
         }
         return true;

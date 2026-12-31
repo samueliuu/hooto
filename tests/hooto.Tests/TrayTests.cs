@@ -326,6 +326,10 @@ public sealed class TrayTests
                     Assert.True(layout.UpdatesSheet.Bottom < layout.Rect(SettingsControl.FooterLanguage).Top);
                     continue;
                 }
+                var mouse = layout.Rect(SettingsControl.MouseControl);
+                Assert.Equal(mouse.Size, layout.Rect(SettingsControl.ControlKey).Size);
+                Assert.Equal(mouse.Size, layout.Rect(SettingsControl.DictationKey).Size);
+                Assert.Equal(mouse.X, layout.Rect(SettingsControl.DictationKey).X);
                 Assert.True(layout.Rect(SettingsControl.ControlKey).Right < layout.Rect(SettingsControl.MouseControl).Left);
                 Assert.True(layout.Rect(SettingsControl.DictationKey).Bottom < layout.Rect(SettingsControl.ManualSwitch).Top);
                 Assert.True(layout.Rect(SettingsControl.ManualSwitch).Bottom < layout.Rect(SettingsControl.PausePreset3).Top);
@@ -412,7 +416,7 @@ public sealed class TrayTests
                 move.Invoke(form, [new MouseEventArgs(MouseButtons.None, 0,
                     (int)((r.X + r.Width / 2) * scale), (int)((r.Y + r.Height / 2) * scale), 0)]);
                 if (item.Id == SettingsControl.GlowRandom)
-                    Assert.Equal(zh ? "点击随机换色" : "Click for a random color", tip.GetToolTip(form));
+                    Assert.Equal(zh ? "点击随机换色，右击换色不收起" : "Click for a random color, or right-click to keep open", tip.GetToolTip(form));
                 else Assert.True(string.IsNullOrEmpty(tip.GetToolTip(form)));
             }
             form.InvokeItem(SettingsControl.GlowRandom);
@@ -503,6 +507,21 @@ public sealed class TrayTests
         Assert.Equal(GlowStyle.FullEdge, view.Options.Glow.Style);
         Assert.False(view.Options.Glow.Enabled);
         form.InvokeItem(SettingsControl.GlowColor);
+        void RightClick(int index)
+        {
+            var point = Center(form.LayoutState.Entries[index].Bounds);
+            var e = new MouseEventArgs(MouseButtons.Right, 1, (int)(point.X * layout.Scale), (int)(point.Y * layout.Scale), 0);
+            foreach (string method in new[] { "OnMouseDown", "OnMouseUp" })
+                typeof(SettingsWindow).GetMethod(method, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+                    .Invoke(form, [e]);
+            Assert.NotNull(form.LayoutState.Popup);
+            Assert.Equal(index, view.Options.Glow.Slot);
+        }
+        RightClick(2);
+        RightClick(GlowOptions.RandomSlot);
+        int previous = view.Options.Glow.Rgb;
+        RightClick(GlowOptions.RandomSlot);
+        Assert.NotEqual(previous, view.Options.Glow.Rgb);
         Assert.Equal(SettingsControl.None, form.Hit(Center(layout.Rect(SettingsControl.GlowSwitch))));
         form.SelectGeneral(false);
         Assert.Null(form.LayoutState.Popup);
@@ -569,14 +588,130 @@ public sealed class TrayTests
         Assert.Equal("四周环绕", tip.GetToolTip(form));
         MoveTo(SettingsControl.TopPulse);
         Assert.Equal("顶部呼吸", tip.GetToolTip(form));
+        Assert.True(tip.OwnerDraw);
+        MoveTo(SettingsControl.FooterVersion);
+        Assert.Equal("点击检查更新", tip.GetToolTip(form));
         leave.Invoke(form, [EventArgs.Empty]);
         Assert.True(string.IsNullOrEmpty(tip.GetToolTip(form)));
         view = view with { Chinese = false };
         form.RefreshState(view);
+        MoveTo(SettingsControl.FooterVersion);
+        Assert.Equal("Click to check for updates", tip.GetToolTip(form));
         MoveTo(SettingsControl.FullEdge);
         Assert.Equal("Full Edge", tip.GetToolTip(form));
         MoveTo(SettingsControl.TopPulse);
         Assert.Equal("Top Pulse", tip.GetToolTip(form));
+    });
+
+    [Theory]
+    [InlineData(true, 3, 10)]
+    [InlineData(false, 1, 60)]
+    public Task DurationPopupEditsOnlyItsOwnDraft(bool pause, int min, int max) => Sta(() =>
+    {
+        var view = new SettingsView(Options.Default, true, false, FaceState.Off, "右 Ctrl", "右 Alt", true,
+            new UsageView(default, default, default, []));
+        var changes = new List<Signal>();
+        using var form = new SettingsWindow(view, new SettingsActions(changes.Add, _ => Assert.Fail(),
+            _ => Assert.Fail(), _ => Assert.Fail(), (_, _) => Assert.Fail(), () => Assert.Fail(), _ => Assert.Fail()));
+        var edit = pause ? SettingsControl.PauseEdit : SettingsControl.IdleEdit;
+        var preset = pause ? SettingsControl.PausePreset5 : SettingsControl.IdlePreset10;
+        var original = form.LayoutState;
+        form.InvokeItem(edit);
+        var menu = form.LayoutState;
+        Assert.Equal(original.Rect(preset), menu.Rect(preset));
+        Assert.True(menu.Popup!.Value.Top > original.Rect(edit).Bottom);
+        Assert.All(menu.Entries, row => Assert.True(menu.Popup.Value.Contains(row.Bounds)));
+        var input = Assert.Single(form.Controls.OfType<TextBox>());
+        const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        void Wheel(Control target, int delta, int x, int y) =>
+            typeof(Control).GetMethod("OnMouseWheel", flags)!.Invoke(target,
+                [new HandledMouseEventArgs(MouseButtons.None, 0, x, y, delta)]);
+        input.Text = "6";
+        Wheel(form, 120, 2, 2);
+        Wheel(input, 60, 2, 2);
+        Assert.Equal("6", input.Text);
+        Wheel(input, 60, 2, 2);
+        Assert.Equal("7", input.Text);
+        Wheel(form, -120, input.Left + 3, input.Top + 3);
+        Assert.Equal("6", input.Text);
+        form.InvokeItem(SettingsControl.CustomMore);
+        Assert.Equal("7", input.Text);
+        form.InvokeItem(SettingsControl.CustomLess);
+        Assert.Equal("6", input.Text);
+        Wheel(input, 120 * 60, 2, 2);
+        Assert.Equal(max.ToString(), input.Text);
+        Wheel(input, -120 * 60, 2, 2);
+        Assert.Equal(min.ToString(), input.Text);
+        form.InvokeItem(SettingsControl.CustomCancel);
+        form.InvokeItem(edit);
+        Assert.Equal(pause ? "5" : "10", input.Text);
+        var key = typeof(SettingsWindow).GetMethod("ProcessCmdKey", flags)!;
+        key.Invoke(form, [new Message(), Keys.Escape]);
+        Assert.Null(form.LayoutState.Popup);
+        Assert.Empty(changes);
+        form.InvokeItem(edit);
+        input.Text = "7";
+        if (pause) key.Invoke(form, [new Message(), Keys.Enter]);
+        else form.InvokeItem(SettingsControl.CustomApply);
+        var p = view.Options.Preferences;
+        Assert.Equal(pause ? p with { SilenceSeconds = 7 } : p with { IdleMinutes = 7 },
+            Assert.IsType<Configure>(Assert.Single(changes)).Value);
+        Assert.Null(form.LayoutState.Popup);
+    });
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task SettingsDialogsUseTheAppPaletteAndKeepSaveLeftOfCancel(bool dark) => Sta(() =>
+    {
+        using var shortcut = new ShortcutDialog(true, Shortcut.ControlDefault, dark);
+        using var notice = new SettingsDialog(true, dark, null, "此本地体验版尚未连接更新源。", false);
+        foreach (var dialog in new[] { shortcut, notice })
+        {
+            Assert.Equal(Palette.For(dark).Soft, dialog.BackColor);
+            Assert.Equal(Palette.For(dark).Ink, dialog.ForeColor);
+            Assert.Equal(DialogResult.OK, dialog.AcceptButton!.DialogResult);
+            Assert.Equal(DialogResult.Cancel, dialog.CancelButton!.DialogResult);
+        }
+        Assert.True(((Button)shortcut.AcceptButton!).Right < ((Button)shortcut.CancelButton!).Left);
+        Assert.False(((Button)shortcut.AcceptButton).Enabled);
+        Assert.Equal("确定", ((Button)notice.AcceptButton!).Text);
+    });
+
+    [Fact]
+    public Task BothDialogHeadersMirrorTheSettingsFaceAndAnimation() => Sta(() =>
+    {
+        var view = new SettingsView(Options.Default, true, true, FaceState.Off, "右 Ctrl", "右 Alt", true,
+            new UsageView(default, default, default, []));
+        using var settings = new SettingsWindow(view,
+            new SettingsActions(_ => { }, _ => { }, _ => { }, _ => { }, (_,_) => { }, () => { }, _ => { }));
+        using var shortcut = new ShortcutDialog(true, Shortcut.ControlDefault, false) { Owner = settings };
+        using var notice = new SettingsDialog(true, false, null, "hooto", false) { Owner = settings };
+        foreach (var dialog in new[] { shortcut, notice })
+        {
+            var title = dialog.Controls.OfType<Label>().Single(x => x.TextAlign == ContentAlignment.MiddleLeft);
+            Assert.Equal(dialog == shortcut ? "设置快捷键" : "", title.Text);
+            var area = SettingsWindow.FaceArea(dialog.DeviceDpi / 96f);
+            int[] Pixels(Form window)
+            {
+                using var bitmap = new Bitmap(window.Width, window.Height);
+                window.DrawToBitmap(bitmap, window.ClientRectangle);
+                return (from y in Enumerable.Range(area.Y, area.Height)
+                        from x in Enumerable.Range(area.X, area.Width)
+                        select bitmap.GetPixel(x, y).ToArgb()).ToArray();
+            }
+            foreach (var state in Enum.GetValues<FaceState>())
+            {
+                settings.RefreshState(view with { Face = state });
+                settings.AnimateFace(.8);
+                var first = Pixels(dialog);
+                Assert.Equal(Pixels(settings), first);
+                settings.AnimateFace(3.84);
+                var next = Pixels(dialog);
+                Assert.Equal(Pixels(settings), next);
+                Assert.Equal(state == FaceState.Fault, first.SequenceEqual(next));
+            }
+        }
     });
 
     private static Task Sta(Action check)

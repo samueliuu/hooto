@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFramework>net10.0-windows</TargetFramework>
-    <Version>0.1.90</Version>
+    <Version>0.1.91</Version>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <Product>hooto</Product>
     <Title>hooto</Title>

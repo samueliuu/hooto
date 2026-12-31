@@ -191,7 +191,7 @@ flowchart LR
 
 ## 5. Windows 与音频
 
-**桌面。** `ApplicationContext` 持有 [NotifyIcon](https://learn.microsoft.com/en-us/dotnet/desktop/winforms/controls/notifyicon-component-windows-forms)、菜单和接收系统消息的 `NativeWindow`。左键开关与右键菜单分开。[Face.cs](./src/hooto/Tray/Face.cs) 定义形状、配色、眨眼和呼吸动画，使用内存绘图和有限图标帧缓存，替换或退出时释放 HICON 和托管对象。提示音用预加载 WAV 和异步播放。[设置窗口](./src/hooto/Tray/SettingsWindow.cs)使用只读视图快照，动作由 TrayApp 路由到既有控制器或本机偏好设置。TrayApp 根据外观选项和 Windows 的应用主题统一决定深浅色。设置、快捷键对话框和托盘菜单共用配色与 [WindowEdge](./src/hooto/Tray/WindowEdge.cs) 绘制的透明圆角及阴影层，该层不接收点击或焦点。
+**桌面。** `ApplicationContext` 持有 [NotifyIcon](https://learn.microsoft.com/en-us/dotnet/desktop/winforms/controls/notifyicon-component-windows-forms)、菜单和接收系统消息的 `NativeWindow`。左键开关与右键菜单分开。[Face.cs](./src/hooto/Tray/Face.cs) 定义形状、配色、眨眼和呼吸动画，使用内存绘图和有限图标帧缓存，替换或退出时释放 HICON 和托管对象。提示音用预加载 WAV 和异步播放。[设置窗口](./src/hooto/Tray/SettingsWindow.cs)使用只读视图快照，动作由 TrayApp 路由到既有控制器或本机偏好设置。TrayApp 根据外观选项和 Windows 的应用主题统一决定深浅色。设置、[设置提示与快捷键对话框](./src/hooto/Tray/SettingsDialog.cs)和托盘菜单共用配色与 [WindowEdge](./src/hooto/Tray/WindowEdge.cs) 绘制的透明圆角及阴影层，该层不接收点击或焦点。
 
 **鼠标控制键。** 仅在绑定中键、侧键 1 或侧键 2 后，在托盘 UI 线程安装低级鼠标钩子。仅拦截所选实体键的按下及配对松开，不拦截滚动或注入事件。解绑时若仍有已拦截的按下，等配对松开后卸载。键鼠手势合并后由 Session 统一判定连按。
 

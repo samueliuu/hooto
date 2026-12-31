@@ -5,9 +5,8 @@ using System.Windows.Forms;
 namespace Hooto.Tray;
 
 internal enum SettingsPage { Dictation, General }
-internal enum DurationUnit { None, Pause, Idle }
-internal enum PopupKind { None, Control, Mouse, Dictation, Language, Theme, GlowColors }
-internal enum TooltipKind { None, Manual, Yolo, AutoUpdate, Hold, Theme, Control, Mouse, TopPulse, FullEdge, GlowRandom }
+internal enum PopupKind { None, Control, Mouse, Dictation, Language, Theme, GlowColors, IdleDuration, PauseDuration }
+internal enum TooltipKind { None, Manual, Yolo, AutoUpdate, Hold, Theme, Version, Control, Dictation, Mouse, TopPulse, FullEdge, GlowRandom }
 
 internal enum SettingsControl
 {
@@ -49,6 +48,8 @@ internal enum SettingsControl
     CustomApply,
     CustomCancel,
     CustomInput,
+    CustomLess,
+    CustomMore,
     SoundSwitch,
     StartupSwitch,
     AutoListenSwitch,
@@ -68,7 +69,7 @@ internal enum SettingsControl
 
 internal readonly record struct HitRegion(SettingsControl Id, RectangleF Bounds, bool Enabled = true, bool HandCursor = true);
 internal readonly record struct MenuEntry(SettingsControl Id, RectangleF Bounds);
-internal sealed record DurationEditLayout(RectangleF Input, RectangleF Unit, RectangleF Apply, RectangleF Cancel, string UnitText);
+internal sealed record DurationEditLayout(RectangleF Stepper, RectangleF Input, RectangleF Unit, string UnitText);
 
 internal sealed record ChartSpan(TimeSpan Start, TimeSpan End, bool Active, float X1, float X2);
 internal sealed record ChartBand(float X1, float X2, bool Active, bool Offline, string Label, RectangleF Area);
@@ -318,13 +319,11 @@ internal sealed partial class SettingsWindow
 
     private void BuildDictationLayout(SettingsLayout layout)
     {
-        const float mouseWidth = 90f;
-        float mouseX = ContentRight - mouseWidth;
-        float controlX = IsChinese ? 136f : 139f;
-        float dictationWidth = KeyButtonWidth(FormatKey(_view.DictationKey));
-        layout.Rects[SettingsControl.ControlKey] = new RectangleF(controlX, 53f, mouseX - controlX - 6f, 29f);
-        layout.Rects[SettingsControl.MouseControl] = new RectangleF(mouseX, 53f, mouseWidth, 29f);
-        layout.Rects[SettingsControl.DictationKey] = new RectangleF(ContentRight - dictationWidth, SentenceTop+8f, dictationWidth, 29f);
+        const float keyWidth = 110, keyHeight = 29, gap = 6;
+        float rightColumn = ContentRight - keyWidth;
+        layout.Rects[SettingsControl.ControlKey] = new RectangleF(rightColumn - gap - keyWidth, 53f, keyWidth, keyHeight);
+        layout.Rects[SettingsControl.MouseControl] = new RectangleF(rightColumn, 53f, keyWidth, keyHeight);
+        layout.Rects[SettingsControl.DictationKey] = new RectangleF(rightColumn, SentenceTop+8f, keyWidth, keyHeight);
 
         float columnWidth = 338f / 3f;
         layout.GestureColumns =
@@ -356,10 +355,10 @@ internal sealed partial class SettingsWindow
 
         layout.FocusOrder.Add(SettingsControl.ControlKey);
         layout.FocusOrder.Add(SettingsControl.MouseControl);
-        BuildDurationLayout(layout, 169f + IdleHeight/2, DurationUnit.Idle, IdlePresetIds, SettingsControl.IdleEdit);
+        BuildDurationLayout(layout, 169f + IdleHeight/2, IdlePresetIds, SettingsControl.IdleEdit);
         layout.FocusOrder.Add(SettingsControl.DictationKey);
         layout.FocusOrder.Add(SettingsControl.ManualSwitch);
-        BuildDurationLayout(layout, layout.Sheet2.Bottom-23f, DurationUnit.Pause, PausePresetIds, SettingsControl.PauseEdit);
+        BuildDurationLayout(layout, layout.Sheet2.Bottom-23f, PausePresetIds, SettingsControl.PauseEdit);
         layout.FocusOrder.Add(SettingsControl.ModeUniversal);
         layout.FocusOrder.Add(SettingsControl.ModeHex);
         if (_view.Options.Mode == Core.Mode.Universal) layout.FocusOrder.Add(SettingsControl.YoloSwitch);
@@ -369,42 +368,17 @@ internal sealed partial class SettingsWindow
             AddTooltipAnchor(layout, TooltipKind.Yolo, new RectangleF(ContentLeft, OutputTop + 46f, 338f, 46f));
         AddTooltipAnchor(layout, TooltipKind.Hold, layout.GestureColumns[2]);
         AddTooltipAnchor(layout, TooltipKind.Control, layout.Rect(SettingsControl.ControlKey));
+        AddTooltipAnchor(layout, TooltipKind.Dictation, layout.Rect(SettingsControl.DictationKey));
         AddTooltipAnchor(layout, TooltipKind.Mouse, layout.Rect(SettingsControl.MouseControl));
     }
 
     private void BuildDurationLayout(
         SettingsLayout layout,
         float rowY,
-        DurationUnit unit,
         SettingsControl[] presetIds,
         SettingsControl editId)
     {
-        if (_editingUnit == unit)
-        {
-            string unitText = unit == DurationUnit.Pause ? (IsChinese ? "秒" : "s") : (IsChinese ? "分钟" : "min");
-            float unitWidth = MeasureWidth(unitText, _fonts.Key);
-            const float inputWidth = 58f;
-            const float buttonWidth = 30f;
-            float total = inputWidth + 4f + unitWidth + 6f + buttonWidth + 4f + buttonWidth;
-            float left = ContentRight - total;
-            float y = rowY - 14.5f;
-            var input = new RectangleF(left, y, inputWidth, 29f);
-            var unitRect = new RectangleF(input.Right + 4f, y, unitWidth + 2f, 29f);
-            var apply = new RectangleF(unitRect.Right + 4f, y, buttonWidth, 29f);
-            var cancel = new RectangleF(apply.Right + 4f, y, buttonWidth, 29f);
-            layout.DurationEdit = new DurationEditLayout(input, unitRect, apply, cancel, unitText);
-            layout.Rects[SettingsControl.CustomInput] = input;
-            layout.Rects[SettingsControl.CustomApply] = apply;
-            layout.Rects[SettingsControl.CustomCancel] = cancel;
-            layout.Hits.Add(new HitRegion(SettingsControl.CustomInput, input, HandCursor: false));
-            AddHit(layout, SettingsControl.CustomApply);
-            AddHit(layout, SettingsControl.CustomCancel);
-            layout.FocusOrder.Add(SettingsControl.CustomApply);
-            layout.FocusOrder.Add(SettingsControl.CustomCancel);
-            return;
-        }
-
-        float[] widths = unit == DurationUnit.Pause ? [34f,34f,34f] : [42f,47f,47f];
+        float[] widths = editId == SettingsControl.PauseEdit ? [34f,34f,34f] : [42f,47f,47f];
         float editWidth = IsChinese ? 65f : 68f;
         float totalWidth = widths.Sum() + editWidth + 4f * 3f;
         float x = ContentRight - totalWidth;
@@ -465,11 +439,42 @@ internal sealed partial class SettingsWindow
 
         AddHit(layout, SettingsControl.FooterLanguage);
         AddHit(layout, SettingsControl.FooterVersion);
+        AddTooltipAnchor(layout, TooltipKind.Version, layout.Rect(SettingsControl.FooterVersion));
+    }
+
+    private void BuildDurationPopup(SettingsLayout layout)
+    {
+        bool pause = _popup == PopupKind.PauseDuration;
+        var anchor = layout.Rect(pause ? SettingsControl.PauseEdit : SettingsControl.IdleEdit);
+        var popup = new RectangleF(anchor.Right - 200, anchor.Bottom + 5, 200, 44);
+        layout.Popup = popup;
+        var stepper = new RectangleF(popup.X + 7, popup.Y + 7, 120, 30);
+        var field = new RectangleF(stepper.X + 30, stepper.Y, 60, 30);
+        var inputRect = new RectangleF(field.X + (pause ? 7 : 2), field.Y, 28, 30);
+        var unit = new RectangleF(inputRect.Right, field.Y, pause ? 16 : 28, 30);
+        layout.DurationEdit = new DurationEditLayout(stepper, inputRect, unit,
+            pause ? Tr("秒", "s") : Tr("分钟", "min"));
+
+        void Button(SettingsControl id, RectangleF bounds)
+        {
+            layout.Rects[id] = bounds;
+            layout.Entries.Add(new MenuEntry(id, bounds));
+        }
+        Button(SettingsControl.CustomLess, new RectangleF(stepper.X, stepper.Y, 30, 30));
+        Button(SettingsControl.CustomInput, field);
+        Button(SettingsControl.CustomMore, new RectangleF(stepper.Right - 30, stepper.Y, 30, 30));
+        Button(SettingsControl.CustomApply, new RectangleF(stepper.Right + 6, stepper.Y, 30, 30));
+        Button(SettingsControl.CustomCancel, new RectangleF(stepper.Right + 36, stepper.Y, 30, 30));
     }
 
     private void BuildPopupLayout(SettingsLayout layout)
     {
         if (_popup == PopupKind.None) return;
+        if (_popup is PopupKind.IdleDuration or PopupKind.PauseDuration)
+        {
+            BuildDurationPopup(layout);
+            return;
+        }
         if (_popup == PopupKind.GlowColors)
         {
             BuildColorPicker(layout);
@@ -487,27 +492,25 @@ internal sealed partial class SettingsWindow
             float height = 10f + 32f * entries.Length;
             menu = new RectangleF(button.X, FooterTop - 4f - height, theme ? 158f : 132f, height);
         }
-        else if (_popup == PopupKind.Mouse)
-        {
-            var button = layout.Rect(SettingsControl.MouseControl);
-            entries = [SettingsControl.MouseNone, SettingsControl.MouseMiddle, SettingsControl.MouseX1, SettingsControl.MouseX2];
-            menu = new RectangleF(button.Right - 148f, button.Bottom + 4f, 148f, 10f + 32f * entries.Length);
-        }
         else
         {
-            bool control = _popup == PopupKind.Control;
-            var button = layout.Rect(control ? SettingsControl.ControlKey : SettingsControl.DictationKey);
-            entries = [SettingsControl.ShortcutDefault, SettingsControl.ShortcutCustom];
-            menu = new RectangleF(button.Right - 143f, button.Bottom + 4f, 143f, 74f);
+            var button = layout.Rect(_popup switch
+            {
+                PopupKind.Control => SettingsControl.ControlKey,
+                PopupKind.Mouse => SettingsControl.MouseControl,
+                _ => SettingsControl.DictationKey
+            });
+            entries = _popup == PopupKind.Mouse
+                ? [SettingsControl.MouseNone, SettingsControl.MouseMiddle, SettingsControl.MouseX1, SettingsControl.MouseX2]
+                : [SettingsControl.ShortcutDefault, SettingsControl.ShortcutCustom];
+            const float width = 148f;
+            menu = new RectangleF(button.Right - width, button.Bottom + 4f, width, 10f + 32f * entries.Length);
         }
 
         layout.Popup = menu;
         for (int i = 0; i < entries.Length; i++)
             layout.Entries.Add(new MenuEntry(entries[i], new RectangleF(menu.X + 5, menu.Y + 5 + i * 32, menu.Width - 10, 32)));
     }
-
-    private float KeyButtonWidth(string text) =>
-        Math.Clamp(MeasureWidth(text, _fonts.Key) + 40f, 100f, 185f);
 
     private float MeasureWidth(string text, Font font)
     {

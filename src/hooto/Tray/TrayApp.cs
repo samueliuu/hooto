@@ -176,8 +176,11 @@ internal sealed class TrayApp : ApplicationContext
         if (settings is { IsDisposed: false }) settings.RefreshState(View());
     }
 
-    private void Notice(string message) =>
-        MessageBox.Show(settings, message, "hooto", MessageBoxButtons.OK, MessageBoxIcon.Information);
+    private void Notice(string message)
+    {
+        using var dialog = new SettingsDialog(options.Chinese, Dark, null, message, canCancel: false);
+        dialog.ShowDialog(settings);
+    }
 
     private bool CanChangeShortcut()
     {
