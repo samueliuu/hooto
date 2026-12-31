@@ -2,10 +2,17 @@ using System.Runtime.InteropServices;
 
 namespace Hooto.Windows;
 
-internal sealed class BubbleRegion(nint window, uint pid) : IDisposable
+internal sealed class BubbleRegion(WindowId id) : IDisposable
 {
+    private readonly nint window = id.Handle;
     private const string PropertyName = "Sayso.BubbleRegion.Hidden";
     private const nint MarkerValue = 1;
+
+    internal static void RestoreIfMarked(WindowId id)
+    {
+        if (GetProp(id.Handle, PropertyName) == MarkerValue)
+            new BubbleRegion(id).SetHidden(false);
+    }
 
     // Clip only the pixels and hit target. WS_VISIBLE remains the input driver's signal.
     internal void SetHidden(bool hidden)
@@ -41,11 +48,8 @@ internal sealed class BubbleRegion(nint window, uint pid) : IDisposable
 
     public void Dispose() => SetHidden(false);
 
-    private bool IsOwner()
-        => window != 0 && GetWindowThreadProcessId(window, out uint owner) != 0 && owner == pid;
+    private bool IsOwner() => WindowSurvey.Exists(id);
 
-    [DllImport("user32.dll")]
-    private static extern uint GetWindowThreadProcessId(nint hwnd, out uint processId);
     [DllImport("user32.dll")]
     private static extern int GetWindowRgn(nint hwnd, nint region);
     [DllImport("user32.dll")]

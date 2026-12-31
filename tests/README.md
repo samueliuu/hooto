@@ -33,8 +33,9 @@
 |---|---|---|
 | 默认麦克风与停顿判断 | `dotnet run --project tests/MicCheck -c Release` | 按提示说两句，中间停两秒。说完安静五秒后结束。使用模拟输入法，不发键、不保存声音 |
 | 鼠标活动与右 Ctrl 重说手势 | `dotnet run --project tests/LiveCheck -c Release -- controls` | 移动鼠标，轻按右 Ctrl、快速双击、再轻按。应模拟开启两轮后关闭，不开麦、不发键。此项不检查鼠标按键绑定 |
-| 叭哥说录音窗订阅 | `dotnet run --project tests/LiveCheck -c Release -- inspect` | 打印可见性和 `Observation detached`，不启动录音 |
-| 连续听写 | `dotnet run --project tests/LiveCheck -c Release -- universal` | 两句分别出字、各回车一次。第三轮就绪后退出 |
+| 通用模式窗口订阅 | `dotnet run --project tests/LiveCheck -c Release -- inspect` | 输出 `Window baseline captured` 和 `Observation detached`，不启动录音 |
+| 录音窗发现和跟踪 | `dotnet run --project tests/LiveCheck -c Release -- window-check` | 用另一进程的屏幕外测试窗验证首次发现、复用、重建、干扰窗口、移动缩放、裁剪还原和隐藏。五轮均须匹配测试窗，不开麦、不发键 |
+| 连续听写 | `dotnet run --project tests/LiveCheck -c Release -- universal` | 两轮正常停录，各回车一次。第三轮就绪后退出 |
 | Hex 原生回车 | `dotnet run --project tests/LiveCheck -c Release -- hex` | 原生 YOLO 开启时，一句出字、一次回车，下一轮就绪后退出 |
 | 真实托盘与退出菜单 | `dotnet run --project tests/LiveCheck -c Release -- tray` | 先关闭启动即听写，否则检查以退出码 3 跳过。检查托盘图标、菜单绑定和正常退出 |
 

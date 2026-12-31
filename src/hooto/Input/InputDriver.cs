@@ -4,7 +4,7 @@ using Hooto.Runtime;
 namespace Hooto.Input;
 
 internal enum CaptureState { Idle, Recording, Processing }
-internal enum InputProblem { RecordingWindowMissing, RecordingWindowOwnerMismatch, RecordingWindowLost, ModifierHeld }
+internal enum InputProblem { RecordingWindowBusy, RecordingWindowLost, ModifierHeld }
 internal sealed class InputFailure(InputProblem reason) : InvalidOperationException(reason.ToString()), IFaultCode
 {
     string IFaultCode.Code => reason.ToString();
@@ -21,6 +21,7 @@ internal interface IKeyboard
 internal interface IRecordingWindow : IAsyncDisposable
 {
     bool Visible { get; }
+    void Arm();
     void SetBubbleHidden(bool hidden);
 }
 
@@ -57,6 +58,7 @@ internal sealed class InputDriver(
     private sealed class Recording(long id, Mode mode, Action<Signal> report, IKeyboard keys,
         Func<Action, Task<IRecordingWindow>> observe, Func<IHexClient> connect)
     {
+        private const int DiscoverySampleMs = 40, WindowRecheckMs = 250, HexPollMs = 100;
         private readonly SemaphoreSlim gate = new(1, 1);
         private readonly SemaphoreSlim change = new(0, 1);
         private IRecordingWindow? window;
@@ -92,7 +94,7 @@ internal sealed class InputDriver(
                 if (busy != previous) report(new InputAvailability(id, busy));
                 if (busy is null) return;
                 previous = busy;
-                await change.WaitAsync(hex == null ? 250 : 100, token);
+                await change.WaitAsync(hex == null ? WindowRecheckMs : HexPollMs, token);
             }
         }
 
@@ -109,6 +111,7 @@ internal sealed class InputDriver(
                         else window = await observe(Wake);
                         await WaitForIdleAsync(token);
                         window?.SetBubbleHidden(true);
+                        window?.Arm();
                         await keys.TapAsync(Key.RightAlt, token);
                         beginSent = true;
                         watcher = WatchAsync(token);
@@ -155,6 +158,9 @@ internal sealed class InputDriver(
             report(new Ended(id, Early: !stopped));
         }
 
+        private int ObservationIntervalMs =>
+            hex != null ? HexPollMs : started ? WindowRecheckMs : DiscoverySampleMs;
+
         private async Task WatchAsync(CancellationToken token)
         {
             try
@@ -165,7 +171,9 @@ internal sealed class InputDriver(
                     try
                     {
                         if (ended) return;
+                        token.ThrowIfCancellationRequested();
                         var state = await ReadAsync(token);
+                        token.ThrowIfCancellationRequested();
                         if (!started && state == CaptureState.Recording)
                         {
                             started = true;
@@ -178,7 +186,7 @@ internal sealed class InputDriver(
                         }
                     }
                     finally { gate.Release(); }
-                    await change.WaitAsync(hex == null ? 250 : 100, token);
+                    await change.WaitAsync(ObservationIntervalMs, token);
                 }
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { }
@@ -195,7 +203,7 @@ internal sealed class InputDriver(
             await gate.WaitAsync();
             try
             {
-                if (beginSent && !stopped && !ended)
+                if (beginSent && !stopped && !ended && (started || hex != null))
                 {
                     using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
                     try { await StopAsync(true, timeout.Token); }

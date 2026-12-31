@@ -18,8 +18,9 @@ public static class DesktopController
         var ui = SynchronizationContext.Current ??
             throw new InvalidOperationException("Create on the running Windows Forms message loop.");
         Controller? controller = null;
+        var windows = new RecordingWindows(ui);
         var input = new InputDriver(signal => controller!.Post(signal), keys,
-            changed => RecordingWindow.OpenAsync(ui, changed), HexClient.Connect);
+            windows.OpenAsync, HexClient.Connect);
         controller = new Controller(mode, preferences, doubleClick, input, publish, microphone: new VoiceMonitor())
         {
             Diagnostics = new FaultLog(Path.Combine(SettingsStore.Folder, "faults.log"))

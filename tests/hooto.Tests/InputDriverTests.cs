@@ -27,6 +27,12 @@ public sealed class InputDriverTests
         internal bool BubbleHidden;
         internal readonly ConcurrentQueue<bool> BubbleAtKey = new();
         public void SetBubbleHidden(bool hidden) => BubbleHidden = hidden;
+        public int Armed;
+        public void Arm()
+        {
+            Assert.Equal(CaptureState.Idle, State);
+            Armed++;
+        }
         public bool Visible => Unavailable ? throw new IOException() : State == CaptureState.Recording;
         public ValueTask DisposeAsync()
         {
@@ -158,6 +164,7 @@ public sealed class InputDriverTests
         await r.Speak(turn);
         Assert.True((await r.Until(Phase.Listening)).Turn > turn);
         Assert.Equal(expected, string.Join(' ', r.Device.Log));
+        Assert.Equal(mode == Mode.Universal ? 2 : 0, r.Device.Armed);
         await r.Controller.DispatchAsync(new User(Gesture.Exit));
         Assert.True((await r.Until(Phase.Off)).Exiting);
         Assert.Equal(mode == Mode.Universal ? "Escape" : "cancel", r.Device.Log.Last());
@@ -216,6 +223,7 @@ public sealed class InputDriverTests
         await r.Controller.DispatchAsync(new User(Gesture.Hotkey));
         var waiting = await r.Controller.DispatchAsync(new Tick());
         Assert.Equal(InputBusyReason.WindowVisible, waiting.Busy);
+        Assert.Equal(0, r.Device.Armed);
         var closed = await r.Controller.DispatchAsync(new User(Gesture.Hotkey));
         Assert.Equal(Phase.Off, closed.Phase);
         Assert.Equal(CaptureState.Recording, r.Device.State);
@@ -256,6 +264,20 @@ public sealed class InputDriverTests
         Assert.Contains("InputBusy=WindowVisible", log);
         Assert.Contains(clears ? "StartedAfterBusy" : "InputBusyTimeout=WindowVisible", log);
         Assert.Contains(clears ? "waitedMs=1200" : "waitedMs=3000", log);
+    }
+
+    [Fact]
+    public async Task ReleaseCannotAdoptALateUnconfirmedWindowOrInjectEscape()
+    {
+        var device = new Device { IgnoreAlt = true };
+        var driver = new InputDriver(_ => { }, device, _ => Task.FromResult<IRecordingWindow>(device), () => device);
+        using var turn = new CancellationTokenSource();
+        await driver.ExecuteAsync(new Operation(1, 1, Mode.Universal, Command.Begin), turn.Token);
+        turn.Cancel();
+        device.State = CaptureState.Recording;
+        await driver.ReleaseAsync(1, faulted: true);
+        Assert.Equal(["RightAlt"], device.Log);
+        Assert.Equal(1, device.Disposed);
     }
 
     [Fact]

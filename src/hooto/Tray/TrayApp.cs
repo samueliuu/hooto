@@ -44,7 +44,7 @@ internal sealed class TrayApp : ApplicationContext
     internal TrayApp(SynchronizationContext ui)
     {
         options = store.Load();
-        RecordingWindow.RestoreAfterInterruption();
+        RecordingWindows.RestoreAfterInterruption();
         keyboard.Dictation = options.Dictation;
         controller = DesktopController.Create(options.Mode, options.Preferences,
             TimeSpan.FromMilliseconds(SystemInformation.DoubleClickTime),

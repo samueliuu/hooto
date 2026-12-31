@@ -44,8 +44,7 @@ public sealed class DesktopWiringTests
     [Fact]
     public void DiagnosticsKeepInputCodesWithoutLoggingExceptionMessages()
     {
-        Assert.Equal("RecordingWindowMissing", FaultLog.Code(new InputFailure(InputProblem.RecordingWindowMissing)));
-        Assert.Equal("RecordingWindowOwnerMismatch", FaultLog.Code(new InputFailure(InputProblem.RecordingWindowOwnerMismatch)));
+        Assert.Equal("RecordingWindowBusy", FaultLog.Code(new InputFailure(InputProblem.RecordingWindowBusy)));
         Assert.Equal("RecordingWindowLost", FaultLog.Code(new InputFailure(InputProblem.RecordingWindowLost)));
         Assert.Equal("ModifierHeld", FaultLog.Code(new InputFailure(InputProblem.ModifierHeld)));
         Assert.Equal("Win32:5", FaultLog.Code(new Win32Exception(5, "private")));

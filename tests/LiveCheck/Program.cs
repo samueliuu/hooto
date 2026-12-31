@@ -30,6 +30,8 @@ sealed class LiveCheck : Form, IKeyboard
         Application.SetHighDpiMode(HighDpiMode.SystemAware);
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
+        if (args is ["window-check"]) return WindowCheck.Run();
+        if (args is ["window-fixture"]) return WindowCheck.Fixture();
         if (args is ["tray"])
         {
             using var ui = new WindowsFormsSynchronizationContext();
@@ -64,8 +66,11 @@ sealed class LiveCheck : Form, IKeyboard
             {
                 try
                 {
-                    await using (var recording = await RecordingWindow.OpenAsync(ui, () => { }))
-                        Console.WriteLine($"Bageshuo visible={recording.Visible}");
+                    await using (var recording = await new RecordingWindows(ui).OpenAsync(() => { }))
+                    {
+                        recording.Arm();
+                        Console.WriteLine("Window baseline captured");
+                    }
                     Console.WriteLine("Observation detached");
                     code = 0;
                 }
@@ -83,7 +88,7 @@ sealed class LiveCheck : Form, IKeyboard
     private LiveCheck(Mode selected)
     {
         mode = selected;
-        Text = "hooto  ·  连续听写测试  ·  " + (selected == Mode.Hex ? "Hex" : "网易叭哥说");
+        Text = "hooto  ·  连续听写测试  ·  " + (selected == Mode.Hex ? "Hex" : "Universal");
         Font = new Font("Microsoft YaHei UI", 13);
         ClientSize = new Size(630, 284);
         Padding = new Padding(20);

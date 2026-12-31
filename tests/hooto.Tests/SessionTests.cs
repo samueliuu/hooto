@@ -29,6 +29,34 @@ public sealed class SessionTests
         return s;
     }
 
+    [Fact]
+    public void SwitchingAppsWhileWaitingOrSpeakingDoesNotChangeTheTurnOrDelayFinish()
+    {
+        var s = Listening();
+        long turn = s.State.Turn;
+        var activity = new User(Gesture.Activity);
+        foreach (int ms in new[] { 1000, 30000, 60000, 90000 })
+        {
+            Assert.Null(Send(s, activity, ms).Action);
+            Assert.Equal(turn, s.State.Turn);
+            Assert.Equal(TimeSpan.FromMilliseconds(ms + 60000), s.Deadline);
+        }
+        Send(s, new Voice(turn, true), 91000);
+        Assert.Null(Send(s, activity, 92000).Action);
+        Send(s, new Voice(turn, false), 93000);
+        Assert.Null(Send(s, activity, 97999).Action);
+        var stop = Expect(Send(s, new Tick(), 98000), Finish);
+        Assert.Equal(turn, stop.Turn);
+        Assert.Null(Send(s, Ack(stop), 98050).Action);
+        var enter = Expect(Send(s, new Ended(turn), 99000), Enter);
+        var next = Expect(Send(s, Ack(enter), 99010), Begin);
+        Send(s, Ack(next), 99020);
+        Send(s, new Ready(next.Turn), 99030);
+        Assert.Null(Send(s, new Tick(), 105000).Action);
+        Assert.Equal(Phase.Listening, s.State.Phase);
+        Assert.Equal(next.Turn, s.State.Turn);
+    }
+
     private static Operation FinishSpeaking(Session s)
     {
         Send(s, new Voice(s.State.Turn, true), 200);
