@@ -2,6 +2,8 @@
 
 **简体中文** · [English](./README.en.md) · [快速上手](#start) · [从源码运行](#build) · [MIT 许可](./LICENSE)
 
+**[下载最新版 · Windows x64](https://github.com/samueliuu/hooto/releases/latest)**　展开 Assets，下载 `hooto-v…-win-x64.zip`，完整解压后运行 `hooto.exe`。
+
 **按一次右 Ctrl，就能连续听写。** 用鼠标点选输入位置，说完一句，停顿几秒。输入法把文字填进去，hooto 自动开始听下一句。换个窗口也不用重新按键。
 
 hooto 是 Windows x64 上的语音输入法扩展，支持通用听写模式和独立的 Hex 模式。用鼠标中键或侧键也能开关听写、重说本句。

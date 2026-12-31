@@ -2,6 +2,8 @@
 
 [简体中文](./README.md) · **English** · [Quick start](#start) · [Build from source](#build) · [MIT license](./LICENSE)
 
+**[Download the latest release · Windows x64](https://github.com/samueliuu/hooto/releases/latest)**　Under Assets, download `hooto-v…-win-x64.zip`, extract the entire archive and run `hooto.exe`.
+
 **Tap Right Ctrl once and keep dictating.** Click where you want the text to go, speak, then pause. Your dictation app inserts the text and hooto starts listening for the next sentence, even if you switch windows.
 
 hooto supports Universal mode and a separate Hex mode on Windows x64. You can also control dictation with the middle mouse button or a side button.
