@@ -1,0 +1,92 @@
+# <img src="./assets/brand/hooto-animated-64.webp" width="36" height="36" alt=""> hooto
+
+[简体中文](./README.md) · **English** · [Quick start](#start) · [Build from source](#build) · [MIT license](./LICENSE)
+
+**Tap Right Ctrl once and keep dictating.** Click where you want the text to go, speak, then pause. Your dictation app inserts the text and hooto starts listening for the next sentence, even if you switch windows.
+
+hooto works with NetEase 叭哥说 or Hex on Windows x64. You can also control dictation with the middle mouse button or a side button.
+
+<table>
+  <tr>
+    <th>Dictation</th>
+    <th>General</th>
+  </tr>
+  <tr>
+    <td valign="top" width="50%"><a href="./assets/screenshots/dictation-en.png"><img src="./assets/screenshots/dictation-en.png" width="388" alt="Dictation settings with shortcuts, pause duration, mode and automatic Enter"></a></td>
+    <td valign="top" width="50%"><a href="./assets/screenshots/general-en.png"><img src="./assets/screenshots/general-en.png" width="388" alt="General settings with usage, sound effects, listening glow and startup options"></a></td>
+  </tr>
+</table>
+
+<a id="start"></a>
+
+## Quick start
+
+1. **Set up your dictation app.** Check that your microphone works. Start either NetEase 叭哥说 or Hex and set **Right Alt** to start dictation on the first tap and stop it on the next. In 叭哥说, enable automatic text insertion.
+2. **Run hooto.** Extract the entire `hooto-v<version>-win-x64.zip` archive. Keep the files together and run `hooto.exe`. The package includes the .NET runtime. If you have the source code instead, [build from source](#build).
+3. **Choose a mode.** Right-click the face in the Windows system tray and open **Settings → Dictation → Mode**. Choose **Universal** for 叭哥说 or **Hex** for Hex. If the interface is in Chinese, open **设置** and select **English** from the language menu at the bottom left.
+
+> **Check the Enter key setting before dictating into a chat.** In Universal mode, **YOLO** is on by default. It presses Enter automatically, which can send a message. Turn it off to insert text only. hooto doesn't check whether new text appeared. In Hex mode, Hex controls Enter.
+
+**Try two sentences in a blank Notepad window.** Click in the document, tap **Right Ctrl** and speak after the start sound. By default, a **5-second pause** ends the first sentence. Once your dictation app is listening again, say the next sentence. There's no second start sound. Wait for the last words to appear, then tap **Right Ctrl** to stop.
+
+## Dictation controls
+
+| Action | What happens |
+| --- | --- |
+| Tap Right Ctrl or click the tray icon | Toggle dictation. A red face means hooto is active. A black face means it's on standby. |
+| Double-tap Right Ctrl while speaking | Discard the current sentence. Start again after the sound. Text already inserted stays in place. |
+| Hold Right Ctrl while dictating | Pauses won't end the sentence. If you're still silent when you release the key, the full pause timer starts over. |
+
+**Prefer the mouse?** Under **Dictation → hooto control key**, choose the middle button or a side button. Click, double-click and hold work just like the keyboard gestures above. You can still use the keyboard. The binding replaces middle-click or Back/Forward, but scrolling still works. Choose **Not set** to restore the button.
+
+**Want to decide when a sentence ends?** Enable **End a sentence manually** (off by default). While hooto is listening, tap **Right Alt** once to keep the sentence open through pauses. Tap it again to end the sentence. The next sentence ends automatically as usual. Your Enter setting stays the same.
+
+<details>
+<summary>Shortcuts, timing and appearance</summary>
+
+- **Shortcuts.** Stop dictation, then choose **Custom** on the **Dictation** tab. The two shortcuts must be different. **Dictation app shortcut** must match the shortcut in your dictation app. Only Right Ctrl and the assigned mouse button support the hold gesture.
+- **Timing.** Set **End sentence on pause** to 3–10 seconds. The timer only applies after you've spoken. **Stop when idle** turns off dictation after 10 minutes without speech, typing or mouse activity. You can set it to 1–60 minutes. For either timer, choose **Custom** and scroll, click the plus or minus button, or type a value.
+- **Listening glow.** On the **General** tab, choose **Top Pulse** to let the glow settle at the top of the screen or **Full Edge** to keep it moving around the edges. Both respond to your voice. Hover over an icon to see its name. Click the color swatch to pick a color. Turning the glow off preserves your choices.
+- **Sound and startup.** In **General**, configure **Sound effects**, **Launch with Windows** and **Listen on launch** independently. Use the bottom-left menus to change the language or theme. The theme follows Windows by default. Online updates are currently unavailable.
+
+</details>
+
+<details>
+<summary>Tray status, usage and the dictation overlay</summary>
+
+- If a yellow exclamation mark appears, hover over it. hooto tries to recover once. If the error persists, check that your dictation app is running and the microphone works, then tap the control key to retry.
+- Right-click the tray icon to see how long hooto has been active or on standby. Starting the next sentence automatically keeps the timer running. Totals and the daily chart in **General** exclude time when the PC is asleep or hooto is closed.
+- hooto hides the 叭哥说 recording bubble during automatic dictation. When you take manual control of a sentence, the bubble returns and the glow disappears until the next sentence. Hex keeps its own interface.
+- Stopping or redoing a sentence cancels the current recording and any pending Enter keypress from hooto. hooto can't recall audio already submitted to Hex or cancel an Enter keypress that Hex has scheduled.
+
+</details>
+
+## Data and privacy
+
+hooto uses your microphone to detect speech and pauses locally. It doesn't save recordings or read the text in the input field. It stores preferences and usage times in `settings.json` and `usage.json` under `%LOCALAPPDATA%\hooto\`. Your dictation app transcribes speech and inserts text. Check its privacy policy for how it handles audio and text.
+
+<a id="build"></a>
+
+## Build from source
+
+Install the .NET 10 SDK on Windows x64. Quit any running copy of hooto from the tray. Open PowerShell at the repository root and run these commands.
+
+```powershell
+dotnet restore hooto.slnx --locked-mode
+dotnet test hooto.slnx -c Release --no-restore
+dotnet run --project src/hooto/hooto.csproj -c Release --no-restore
+```
+
+Follow the [quick start](#start) to select your mode. The [manual test guide](./tests/README.md) (in Chinese) covers checks with a microphone and a running dictation app.
+
+<a id="release"></a>
+
+## Packaging a release
+
+Versions follow `0.1.N`. Increment the last number in `Version` in [hooto.csproj](./src/hooto/hooto.csproj) by one for each release, whether it contains features or fixes. For example, `0.1.100` follows `0.1.99`.
+
+After restoring dependencies, run `./publish.ps1` to create `dist/hooto-v<version>-win-x64.zip`. The script checks the mainline Git history and local archives to prevent skipped versions and overwrites. If packaging fails, fix the issue and retry with the same version.
+
+Project notes in Chinese · [Overview](./POSITIONING.md) · [Product design](./PRODUCT.md) · [Architecture and testing](./ARCHITECTURE.md) · [Brand assets](./assets/brand/README.md)
+
+[MIT license](./LICENSE) · [Third-party notices](./THIRD_PARTY.md)
