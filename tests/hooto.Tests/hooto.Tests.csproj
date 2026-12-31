@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsTestProject>true</IsTestProject>
+    <IsPackable>false</IsPackable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/hooto/hooto.csproj" />
+    <ProjectReference Include="../CoreBoundary/CoreBoundary.csproj" ReferenceOutputAssembly="false" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
+    <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" Version="10.0.0" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.5" PrivateAssets="all" />
+    <Using Include="Xunit" />
+    <None Update="Fixtures/speech.wav" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <Target Name="CheckDriverBoundaries" BeforeTargets="CoreCompile" Condition="'$(DesignTimeBuild)' != 'true'">
+    <ItemGroup>
+      <BoundaryReference Include="@(ReferencePath)" Condition="'%(ReferencePath.ReferenceSourceTarget)' != 'ProjectReference'" />
+      <BaseSource Include="../../src/hooto/Core/**/*.cs;../../src/hooto/Audio/**/*.cs;$(GeneratedGlobalUsingsFile)" />
+      <RuntimeSource Include="../../src/hooto/Runtime/**/*.cs" />
+      <InputSource Include="../../src/hooto/Input/**/*.cs" />
+    </ItemGroup>
+    <Error Condition="'@(RuntimeSource)' == '' or '@(InputSource)' == ''" Text="Missing Runtime or Input sources." />
+    <Csc Sources="@(BaseSource);@(RuntimeSource)" References="@(BoundaryReference)" TargetType="Library"
+         Nullable="enable" DefineConstants="$(DefineConstants)" DisabledWarnings="$(NoWarn)"
+         OutputAssembly="$(IntermediateOutputPath)RuntimeBoundary.dll" />
+    <Csc Sources="@(BaseSource);@(RuntimeSource);@(InputSource)" References="@(BoundaryReference)" TargetType="Library"
+         Nullable="enable" DefineConstants="$(DefineConstants)" DisabledWarnings="$(NoWarn)"
+         OutputAssembly="$(IntermediateOutputPath)InputBoundary.dll" />
+  </Target>
+</Project>

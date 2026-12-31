@@ -1,0 +1,7 @@
+.local/
+/.internal/
+dist/
+**/bin/
+**/obj/
+**/TestResults/
+/todo.md

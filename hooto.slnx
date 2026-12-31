@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="src/hooto/hooto.csproj" />
+  <Project Path="tests/CoreBoundary/CoreBoundary.csproj" />
+  <Project Path="tests/hooto.Tests/hooto.Tests.csproj" />
+</Solution>

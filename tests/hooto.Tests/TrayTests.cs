@@ -1,0 +1,489 @@
+using System.Runtime.InteropServices;
+using Hooto.Core;
+using Hooto.Lighting;
+using Hooto.Settings;
+using Shortcut = Hooto.Settings.Shortcut;
+using Hooto.Tray;
+
+namespace Hooto.Tests;
+
+public sealed class TrayTests
+{
+    [Theory]
+    [InlineData(true, 113, 3.84, 46, 60)]
+    [InlineData(false, 76, 0.8, 56, 72)]
+    public void EyesKeepTheirOvalShapeAndBlink(bool listening, int x, double seconds, int width, int height)
+    {
+        using var face = new Face();
+        var state = listening ? FaceState.On : FaceState.Off;
+        using var bitmap = new Bitmap(256, 256);
+        using var g = Graphics.FromImage(bitmap);
+        var bounds = new Rectangle(0, 0, 256, 256);
+        bool White(int col, int row) => bitmap.GetPixel(col, row) is { A: > 128, G: > 180 };
+        int EyeHeight(int col) => Enumerable.Range(0, 256).Count(row => White(col, row));
+        void CheckOpenEye()
+        {
+            Assert.Equal(width, Enumerable.Range(x - 32, 64).Count(col => White(col, 128)));
+            Assert.Equal(height, EyeHeight(x));
+        }
+        face.DrawStill(g, state, bounds);
+        CheckOpenEye();
+        g.Clear(Color.Transparent);
+        face.Draw(g, state, seconds, bounds);
+        CheckOpenEye();
+        g.Clear(Color.Transparent);
+        face.Draw(g, state, 2.8, bounds);
+        Assert.InRange(EyeHeight(listening ? 71 : 46), 1, height / 4);
+    }
+
+    [Fact]
+    public async Task SettingsWindowKeepsRedBrandIconAcrossTrayStates()
+    {
+        await Sta(() =>
+        {
+            var view = new SettingsView(Options.Default, true, true, FaceState.Off, "右 Ctrl", "右 Alt", true,
+                new UsageView(TimeSpan.Zero, TimeSpan.Zero, TimeSpan.Zero, []));
+            using var form = new SettingsWindow(view,
+                new SettingsActions(_ => { }, _ => { }, _ => { }, _ => { }, (_,_) => { }, () => { }, _ => { }));
+            Assert.True(form.ShowInTaskbar);
+            var icon = Assert.IsType<Icon>(form.Icon);
+            using var image = icon.ToBitmap();
+            Color At(double x, double y) => image.GetPixel((int)(x * image.Width), (int)(y * image.Height));
+            var forehead = At(.5, .3);
+            Assert.True(forehead.R > 190 && forehead.G < 60, $"Expected hooto red, got {forehead}");
+            Assert.True(At(.44, .5).G > 210 && At(.72, .5).G > 210, "Both eyes should look right.");
+            Assert.True(At(.5, .09).A < 10, "The static brand icon should have no halo.");
+            using var face = new Face();
+            using var still = new Bitmap(image.Width, image.Height);
+            using (var g = Graphics.FromImage(still))
+                face.DrawStill(g, FaceState.On, new Rectangle(Point.Empty, image.Size));
+            for (int y = 0; y < image.Height; y++)
+            for (int x = 0; x < image.Width; x++)
+            {
+                var expected = still.GetPixel(x, y);
+                var actual = image.GetPixel(x, y);
+                Assert.Equal(expected.A, actual.A);
+                if (expected.A == 255) Assert.Equal(expected, actual);
+            }
+            foreach (var state in Enum.GetValues<FaceState>())
+            {
+                form.RefreshState(view with { Face = state });
+                Assert.Same(icon, form.Icon);
+            }
+        });
+    }
+
+    [Fact]
+    public async Task SettingsFaceMovesWithTheTrayWithoutAnimatingTheRestOfThePage()
+    {
+        await Sta(() =>
+        {
+            var view = new SettingsView(Options.Default, true, true, FaceState.Off, "右 Ctrl", "右 Alt", true,
+                new UsageView(TimeSpan.Zero, TimeSpan.Zero, TimeSpan.Zero, []));
+            using var form = new SettingsWindow(view,
+                new SettingsActions(_ => { }, _ => { }, _ => { }, _ => { }, (_,_) => { }, () => { }, _ => { }));
+            _ = form.Handle;
+            Bitmap RenderAt(double seconds)
+            {
+                form.AnimateFace(seconds);
+                var image = new Bitmap(form.Width, form.Height);
+                form.DrawToBitmap(image, form.ClientRectangle);
+                return image;
+            }
+            foreach (var state in Enum.GetValues<FaceState>())
+            {
+                form.RefreshState(view with { Face = state });
+                using var left = RenderAt(2.64);
+                using var right = RenderAt(3.92);
+                bool changed = false;
+                for (int y = 0; y < left.Height; y++)
+                for (int x = 0; x < left.Width; x++)
+                {
+                    if (left.GetPixel(x,y) == right.GetPixel(x,y)) continue;
+                    Assert.True(x < 39 * form.DeviceDpi / 96f && y < 39 * form.DeviceDpi / 96f);
+                    changed = true;
+                }
+                Assert.Equal(state != FaceState.Fault, changed);
+            }
+        });
+    }
+
+    [Fact]
+    public async Task CompactTrayFollowsLanguageAndStateWithoutChangingSettings()
+    {
+        await Sta(() =>
+        {
+            var commands = new List<string>();
+            var state = new MenuState(true, FaceState.Off, "右 Ctrl", TimeSpan.Zero);
+            using var face = new Face();
+            using var menu = new TrayMenu(face, () => state,
+                () => commands.Add("toggle"), () => commands.Add("settings"), () => commands.Add("quit"));
+            Assert.Equal(new[] { "hooto", "开始听写", "设置", "退出 hooto" },
+                menu.Items.Cast<ToolStripItem>().Select(item => item.Text));
+            Assert.False(menu.Items[0].Enabled);
+            state = new MenuState(false, FaceState.On, "F9", TimeSpan.FromMinutes(5));
+            menu.RefreshState();
+            Assert.Equal("F9", menu.Items[1].AccessibleDescription);
+            Assert.Equal(new[] { "hooto", "Stop dictation", "Settings", "Quit hooto" },
+                menu.Items.Cast<ToolStripItem>().Select(item => item.Text));
+            Assert.Empty(commands);
+            foreach (ToolStripItem entry in menu.Items) entry.PerformClick();
+            Assert.Equal(new[] { "toggle", "settings", "quit" }, commands);
+            state = state with { Face = FaceState.Fault };
+            menu.RefreshState();
+            Assert.Equal("Start dictation", menu.Items[1].Text);
+        });
+    }
+
+    [Theory]
+    [InlineData(0, "0m", "00:00")]
+    [InlineData(59, "0m", "00:59")]
+    [InlineData(60, "1m", "01:00")]
+    [InlineData(313, "5m", "05:13")]
+    [InlineData(3600, "1h 00m", "01:00:00")]
+    [InlineData(3901, "1h 05m", "01:05:01")]
+    [InlineData(90061, "25h 01m", "25:01:01")]
+    public void OnlyListeningShowsSeconds(int seconds, string standby, string listening)
+    {
+        var t = TimeSpan.FromSeconds(seconds);
+        Assert.Equal(standby, TrayMenu.Duration(t, FaceState.Off));
+        Assert.Equal(listening, TrayMenu.Duration(t, FaceState.On));
+    }
+
+    [Fact]
+    public void UpgradePreservesControlsAndChangesOnlyNewFile()
+    {
+        string dir = Path.Combine(AppContext.BaseDirectory, "test-data", Guid.NewGuid().ToString());
+        string oldPath = Path.Combine(dir, "old.json");
+        var previous = new Options(Mode.Hex, new Preferences(false, false, 8, 30, true), true, Hotkey.Pause);
+        new SettingsStore(oldPath).Save(previous);
+        var store = new SettingsStore(Path.Combine(dir, "new.json"), oldPath);
+        var fromOld = store.Load();
+        Assert.Equal(Keys.Pause, fromOld.Control.Key);
+        Assert.Equal(Shortcut.DictationDefault, fromOld.Dictation);
+        var edited = fromOld.Bind(true, new Shortcut(Keys.F9)).Bind(false, new Shortcut(Keys.Space, Keys.Control | Keys.Shift))
+            with { Chinese = false };
+        store.Save(edited);
+        Assert.Equal(edited, store.Load());
+        Assert.Equal(previous, new SettingsStore(oldPath).Load());
+    }
+
+    [Fact]
+    public async Task SettingsClicksFollowTheRenderedTargetsAndProtectHexYolo()
+    {
+        await Sta(() =>
+        {
+            var start = new DateTime(2026, 12, 30, 2, 30, 0);
+            var end = start.AddHours(8);
+            var view = new SettingsView(Options.Default, true, true, FaceState.Off, "右 Ctrl", "右 Alt", true,
+                new UsageView(TimeSpan.Zero, TimeSpan.FromMinutes(4), TimeSpan.FromMinutes(4),
+                    [new(start, start.AddMinutes(3), true), new(end.AddMinutes(-4), end, false)]));
+            var signals = new List<Signal>();
+            var calls = new List<string>();
+            GlowOptions? glow = null;
+            var mouse = new List<MouseKey>();
+            using var form = new SettingsWindow(view, new SettingsActions(signals.Add,
+                x => calls.Add($"login {x}"), x => calls.Add($"listen {x}"), x => calls.Add($"language {x}"),
+                (c,d) => calls.Add($"key {c} {d}"), () => calls.Add("version"), theme => calls.Add(theme.ToString()), value => glow = value, mouse.Add));
+            void Click(SettingsControl id)
+            {
+                var layout = form.LayoutState;
+                if (!layout.Rects.TryGetValue(id, out var r))
+                    r = layout.Entries.Single(m => m.Id == id).Bounds;
+                var location = new PointF(r.Left + r.Width / 2, r.Top + r.Height / 2);
+                var target = form.Hit(location);
+                if (target != SettingsControl.None) form.InvokeItem(target);
+            }
+            Assert.False(form.LayoutState.Rects.ContainsKey(SettingsControl.GlowSwitch));
+            foreach (var id in new[] {SettingsControl.MouseMiddle, SettingsControl.MouseX1, SettingsControl.MouseX2, SettingsControl.MouseNone})
+            {
+                Click(SettingsControl.MouseControl);
+                Click(id);
+            }
+            Assert.Equal(new[] {MouseKey.Middle, MouseKey.X1, MouseKey.X2, MouseKey.None}, mouse);
+            Assert.Empty(signals);
+            Click(SettingsControl.ManualSwitch);
+            Click(SettingsControl.YoloSwitch);
+            Click(SettingsControl.PausePreset8);
+            Click(SettingsControl.IdlePreset30);
+            Click(SettingsControl.ModeHex);
+            var initial = view.Options.Preferences;
+            Assert.Equal(new Signal[] { new Configure(initial with { AltTakeover = true }),
+                new Configure(initial with { Yolo = false }), new Configure(initial with { SilenceSeconds = 8 }),
+                new Configure(initial with { IdleMinutes = 30 }), new SelectMode(Mode.Hex) }, signals);
+            form.RefreshState(view with { Options = view.Options with { Mode = Mode.Hex } });
+            Click(SettingsControl.YoloSwitch);
+            Assert.Equal(5, signals.Count);
+            Click(SettingsControl.ControlKey);
+            Click(SettingsControl.ShortcutCustom);
+            Click(SettingsControl.DictationKey);
+            Click(SettingsControl.ShortcutDefault);
+            var footer = form.LayoutState.Rect(SettingsControl.FooterLanguage);
+            Click(SettingsControl.TabGeneral);
+            Assert.True(footer.Top > form.LayoutState.Rect(SettingsControl.FooterLanguage).Top);
+            Click(SettingsControl.GlowSwitch);
+            Assert.Equal(view.Options.Glow with { Enabled = false }, glow);
+            var chart = form.LayoutState.Chart;
+            Assert.Equal(end.TimeOfDay, chart.Now);
+            Assert.True(chart.Start <= start.TimeOfDay);
+            Assert.Equal(2, chart.Spans.Count);
+            Assert.Contains(chart.Bands, x => x.Offline);
+            Click(SettingsControl.SoundSwitch);
+            Assert.Equal(new Configure(initial with { Sounds = false }), signals.Last());
+            Click(SettingsControl.StartupSwitch);
+            Click(SettingsControl.AutoListenSwitch);
+            Click(SettingsControl.FooterLanguage);
+            Click(SettingsControl.LanguageEnglish);
+            Click(SettingsControl.FooterVersion);
+            Assert.Equal(new[] { "key True False", "key False True", "login False", "listen True",
+                "language False", "version" }, calls);
+        });
+    }
+
+    [Fact]
+    public async Task AppearanceMenuWorksOnBothPagesWithoutChangingDictation()
+    {
+        await Sta(() =>
+        {
+            var view = new SettingsView(Options.Default, true, true, FaceState.Off, "右 Ctrl", "右 Alt", true,
+                new UsageView(TimeSpan.Zero, TimeSpan.Zero, TimeSpan.Zero, []));
+            var choices = new List<AppTheme>();
+            using var form = new SettingsWindow(view, new SettingsActions(_ => Assert.Fail(), _ => Assert.Fail(),
+                _ => Assert.Fail(), _ => Assert.Fail(), (_,_) => Assert.Fail(), () => Assert.Fail(), choices.Add));
+            using var face = new Face();
+            using var menu = new TrayMenu(face, () => new MenuState(view.Chinese, view.Face, view.ControlKey,
+                TimeSpan.Zero, view.Dark), () => Assert.Fail(), () => Assert.Fail(), () => Assert.Fail());
+            foreach (bool general in new[] { false, true })
+            {
+                form.SelectGeneral(general);
+                view = view with { Chinese = !general };
+                form.RefreshState(view);
+                var size = form.Size;
+                var footer = form.LayoutState;
+                var button = footer.Rect(SettingsControl.FooterTheme);
+                Assert.True(button.Left > footer.Rect(SettingsControl.FooterLanguage).Right);
+                Assert.True(button.Right < footer.Rect(SettingsControl.FooterVersion).Left);
+                foreach (var theme in new[] { AppTheme.Dark, AppTheme.Light, AppTheme.System })
+                {
+                    form.InvokeItem(form.Hit(new PointF(button.X+5, button.Y+5)));
+                    var option = form.LayoutState.Entries.Single(x => x.Id.ToString() == "Theme" + theme).Bounds;
+                    form.InvokeItem(form.Hit(new PointF(option.X+10, option.Y+12)));
+                    Assert.Equal(theme, Assert.Single(choices));
+                    choices.Clear();
+                    Assert.Empty(form.LayoutState.Entries);
+                    var options = view.Options with { Theme = theme };
+                    view = view with { Options = options, Dark = options.IsDark(general) };
+                    form.RefreshState(view);
+                    menu.RefreshState();
+                    var palette = Palette.For(view.Dark);
+                    Assert.Equal(palette.Soft, form.BackColor);
+                    Assert.Equal(palette.Paper, menu.BackColor);
+                    Assert.Equal(size, form.Size);
+                }
+            }
+        });
+    }
+
+    [Theory]
+    [InlineData(false, 1f)]
+    [InlineData(true, 1.25f)]
+    [InlineData(false, 1.5f)]
+    [InlineData(true, 2f)]
+    public void WindowEdgeHasSoftCornersAndLeavesContentClear(bool menu, float scale)
+    {
+        const int pad = 64;
+        using var edge = WindowEdge.Render(new Size(200,150), Color.White, menu, scale, pad);
+        Assert.Equal(0, edge.GetPixel(pad+100,pad+75).A);
+        Assert.Equal(255, edge.GetPixel(pad+100,pad).A);
+        Assert.InRange(edge.GetPixel(pad+100,pad+151).A, 1, 100);
+        Assert.Contains(Enumerable.Range(0, 34), x => edge.GetPixel(pad+x,pad).A is > 60 and < 255);
+        Assert.Equal(0, edge.GetPixel(0,0).A);
+    }
+
+    [Fact]
+    public async Task SettingsFitEachPageAndKeepControlsAndActionsAligned()
+    {
+        await Sta(() =>
+        {
+            var initial = Options.Default;
+            var view = new SettingsView(initial, true, true, FaceState.Off, "右 Ctrl", "右 Alt", true,
+                new UsageView(TimeSpan.Zero, TimeSpan.Zero, TimeSpan.Zero, []));
+            using var form = new SettingsWindow(view,
+                new SettingsActions(_ => { }, _ => { }, _ => { }, _ => { }, (_,_) => { }, () => { }, _ => { }));
+            var width = form.Width;
+            foreach (bool chinese in new[] { true, false })
+            foreach (bool general in new[] { true, false })
+            {
+                form.SelectGeneral(general);
+                form.RefreshState(view with { Chinese = chinese });
+                var layout = form.LayoutState;
+                Assert.Equal(width, form.Width);
+                Assert.InRange(form.Height/layout.Scale-layout.Rect(SettingsControl.FooterVersion).Bottom,5,7);
+                if (general)
+                {
+                    Assert.True(layout.Rect(SettingsControl.GlowSwitch).Top > layout.Rect(SettingsControl.SoundSwitch).Bottom);
+                    Assert.True(layout.Rect(SettingsControl.GlowSwitch).Bottom < layout.Rect(SettingsControl.StartupSwitch).Top);
+                    Assert.True(layout.UpdatesSheet.Bottom < layout.Rect(SettingsControl.FooterLanguage).Top);
+                    continue;
+                }
+                Assert.True(layout.Rect(SettingsControl.ControlKey).Right < layout.Rect(SettingsControl.MouseControl).Left);
+                Assert.True(layout.Rect(SettingsControl.DictationKey).Bottom < layout.Rect(SettingsControl.ManualSwitch).Top);
+                Assert.True(layout.Rect(SettingsControl.ManualSwitch).Bottom < layout.Rect(SettingsControl.PausePreset3).Top);
+                Assert.True(layout.Sheet3.Bottom < layout.Rect(SettingsControl.FooterLanguage).Top);
+                Assert.True(layout.Rect(SettingsControl.IdlePreset5).Left > 135);
+                foreach (var id in new[]{SettingsControl.PauseEdit, SettingsControl.IdleEdit})
+                {
+                    form.InvokeItem(id);
+                    Assert.NotNull(form.LayoutState.DurationEdit);
+                    Assert.True(form.LayoutState.DurationEdit.Input.Left > 170);
+                    form.InvokeItem(SettingsControl.CustomCancel);
+                    Assert.Null(form.LayoutState.DurationEdit);
+                }
+            }
+        });
+    }
+
+    [Fact]
+    public void AltTakeoverRoundTripsAndDefaultsToOffForLegacySettings()
+    {
+        string path = Path.Combine(AppContext.BaseDirectory, "test-data", Guid.NewGuid().ToString(), "settings.json");
+        var store = new SettingsStore(path);
+        var saved = new Options(Mode.Universal, new Preferences(false, true, 6, 15, AltTakeover: true), true, Hotkey.Pause);
+        store.Save(saved);
+        Assert.True(store.Load().Preferences.AltTakeover);
+        Assert.Equal(saved, store.Load());
+
+        File.WriteAllText(path, """{"Mode":"Hex","Preferences":{"Yolo":false,"SilenceSeconds":7},"AutoListen":true}""");
+        var legacy = store.Load();
+        Assert.False(legacy.Preferences.AltTakeover);
+        Assert.False(legacy.Preferences.Yolo);
+        Assert.Equal(7, legacy.Preferences.SilenceSeconds);
+        Assert.True(legacy.AutoListen);
+    }
+
+    [Fact]
+    public async Task TrayFramesMatchTheThreeStatesAndSoundsLoad()
+    {
+        await Sta(() =>
+        {
+            using var face = new Face();
+            using var off = face.Frame(FaceState.Off, 0.8).ToBitmap();
+            using var on = face.Frame(FaceState.On, 0.8).ToBitmap();
+            using var animated = face.Frame(FaceState.On, 2.64).ToBitmap();
+            Assert.InRange(animated.GetPixel(32, 6).A, 30, 160);
+            using var error = face.Frame(FaceState.Fault, 0.8).ToBitmap();
+            var center = off.GetPixel(off.Width / 2, off.Height / 2);
+            Assert.True(center.A > 240 && center.R < 10);
+            var red = on.GetPixel(on.Width / 2, on.Height / 2);
+            Assert.True(red.R > 200 && red.G < 30);
+            var yellow = error.GetPixel(error.Width / 4, error.Height / 2);
+            Assert.True(yellow.R > 210 && yellow.G > 120 && yellow.B < 110);
+            Assert.Same(face.Frame(FaceState.Fault, 0), face.Frame(FaceState.Fault, 7));
+            foreach (var cue in Enum.GetValues<Cue>())
+            {
+                using var player = new System.Media.SoundPlayer(Path.Combine(AppContext.BaseDirectory, "Tray", "Sounds", $"{cue}.wav"));
+                player.Load();
+                Assert.True(player.IsLoadCompleted);
+            }
+        });
+    }
+
+    [Fact]
+    public Task DiceHintShowsOnlyRandomPromptBeforeAndAfterSelection() => Sta(() =>
+    {
+        var view = new SettingsView(Options.Default, true, false, FaceState.Off, "Right Ctrl", "Right Alt", true,
+            new UsageView(default, default, default, []));
+        using var form = new SettingsWindow(view, new SettingsActions(_ => Assert.Fail(),
+            _ => Assert.Fail(), _ => Assert.Fail(), _ => Assert.Fail(), (_, _) => Assert.Fail(),
+            () => Assert.Fail(), _ => Assert.Fail(),
+            value => view = view with { Options = view.Options with { Glow = value } }));
+        void AssertHints(bool chinese)
+        {
+            for (int i = 0; i < 5; i++) Assert.Null(form.PickerHint(i));
+            Assert.Equal(chinese ? "点击随机换色" : "Click for a random color",
+                form.PickerHint(GlowOptions.RandomSlot));
+            Assert.Null(form.PickerHint(6));
+        }
+        AssertHints(true);
+        Assert.False(form.PickerDown(new PointF(143, 319)));
+        form.SelectGeneral(true);
+        Assert.True(form.PickerDown(new PointF(143, 319)));
+        form.RefreshState(view);
+        AssertHints(true);
+        Assert.True(form.PickerDown(new PointF(143 + 28 * GlowOptions.RandomSlot, 319)));
+        form.RefreshState(view);
+        Assert.NotNull(view.Options.Glow.RandomRgb);
+        AssertHints(true);
+        form.RefreshState(view with { Chinese = false });
+        AssertHints(false);
+    });
+
+    [Fact]
+    public Task PickerHasFivePresetsAndOneDiceWithoutAnEditor() => Sta(() =>
+    {
+        var initial = Options.Default;
+        var view = new SettingsView(initial, true, false, FaceState.Off, "Right Ctrl", "Right Alt", true,
+            new UsageView(default, default, default, []));
+        SettingsWindow? window = null;
+        using var form = window = new SettingsWindow(view, new SettingsActions(_ => Assert.Fail(),
+            _ => Assert.Fail(), _ => Assert.Fail(), _ => Assert.Fail(), (_, _) => Assert.Fail(),
+            () => Assert.Fail(), _ => Assert.Fail(), value =>
+            {
+                view = view with { Options = view.Options with { Glow = value } };
+                window!.RefreshState(view);
+            }));
+        form.SelectGeneral(true);
+        Assert.DoesNotContain(form.Controls.OfType<TextBox>(), x => x.CharacterCasing == CharacterCasing.Upper);
+        for (int i = 0; i < 5; i++)
+        {
+            Assert.True(form.PickerDown(new PointF(143 + 28 * i, 319)));
+            Assert.Equal(i, view.Options.Glow.Slot);
+        }
+        var dice = new PointF(283, 319);
+        Assert.True(form.PickerDown(dice));
+        var roll = view.Options.Glow;
+        Assert.Equal(GlowOptions.RandomSlot, roll.Selected);
+        Assert.Equal("点击随机换色", form.PickerHint(GlowOptions.RandomSlot));
+        Assert.True(form.PickerDown(dice));
+        Assert.NotEqual(roll.Rgb, view.Options.Glow.Rgb);
+        Assert.False(form.PickerDown(new PointF(311, 319)));
+        Assert.Null(form.PickerHint(6));
+        Assert.False(form.PickerDown(new PointF(347, 319)));
+        Assert.Equal(SettingsControl.GlowSwitch, form.Hit(new PointF(347, 319)));
+    });
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task ShowingGlowRestoresNativeTopmostStyle(bool steady) => Sta(() =>
+    {
+        [DllImport("user32")] static extern int GetWindowLongW(nint hwnd, int index);
+        [DllImport("user32")] static extern bool SetWindowPos(nint hwnd, nint after, int x, int y, int w, int h, uint flags);
+        const int exStyle = -20, topmost = 0x8;
+        var desktop = SystemInformation.VirtualScreen;
+        var area = new Rectangle(desktop.Left - 800, desktop.Top - 600, 640, 360);
+        using Form light = steady ? new Beacon(area) : new Glass(area);
+        if (!steady) Assert.True(Native.SetLayeredWindowAttributes(light.Handle, 0, 255, 2));
+
+        // Reproduce a native window losing its topmost bit while WinForms still requests it.
+        Assert.True(SetWindowPos(light.Handle, -2, 0, 0, 0, 0, 0x13));
+        Assert.Equal(0, GetWindowLongW(light.Handle, exStyle) & topmost);
+        if (light is Beacon lamp) lamp.Set(1, 35);
+        else light.Show();
+        Application.DoEvents();
+        Assert.Equal(topmost, GetWindowLongW(light.Handle, exStyle) & topmost);
+    });
+
+    private static Task Sta(Action check)
+    {
+        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var thread = new Thread(() =>
+        {
+            try { check(); done.SetResult(); }
+            catch (Exception error) { done.SetException(error); }
+        }) { IsBackground = true };
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        return done.Task.WaitAsync(TimeSpan.FromSeconds(10));
+    }
+}

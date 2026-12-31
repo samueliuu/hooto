@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="2048" height="2048" viewBox="0 0 256 256" role="img" aria-label="hooto standby">
+  <rect x="4" y="4" width="248" height="248" rx="34" fill="#000"/>
+  <ellipse cx="76" cy="128" rx="28" ry="36" fill="#fff"/>
+  <ellipse cx="180" cy="128" rx="28" ry="36" fill="#fff"/>
+</svg>
