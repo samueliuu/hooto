@@ -65,7 +65,31 @@ Copy-Item "$packages/microsoft.ml.onnxruntime/$ort/ThirdPartyNotices.txt" "$noti
 Copy-Item "src/hooto/Audio/NAudio.LICENSE" "$notices/NAudio.txt"
 Copy-Item "src/hooto/TerraFX.LICENSE" "$notices/TerraFX.txt"
 [IO.Compression.ZipFile]::CreateFromDirectory($destination, "$staging/package.zip", [IO.Compression.CompressionLevel]::Fastest, $true)
+$hash = Get-FileHash "$staging/package.zip" -Algorithm SHA256
+$file = [IO.Path]::GetFileName($archive)
+Set-Content "$staging/package.sha256" "$($hash.Hash.ToLowerInvariant())  $file" -Encoding ascii
+$keyPath = "$PSScriptRoot/.local/hooto-release-key.dpapi"
+if (Test-Path -LiteralPath $keyPath) {
+    $secret = [Security.Cryptography.ProtectedData]::Unprotect([IO.File]::ReadAllBytes($keyPath), $null, 'CurrentUser')
+    $key = [Security.Cryptography.ECDsa]::Create()
+    try {
+        $read = 0
+        $key.ImportPkcs8PrivateKey($secret, [ref]$read)
+        $public = [Convert]::ToBase64String($key.ExportSubjectPublicKeyInfo())
+        if (!(Get-Content -Raw src/hooto/Updates/Releases.cs).Contains('PublicKey = "' + $public + '"')) {
+            throw 'Signing key does not match the hooto update key.'
+        }
+        [IO.File]::WriteAllBytes("$staging/package.sig", $key.SignHash([Convert]::FromHexString($hash.Hash)))
+    } finally {
+        [Array]::Clear($secret)
+        $key.Dispose()
+    }
+} else {
+    Write-Warning 'Unsigned local build. Do not publish this ZIP as an automatic update.'
+}
 [IO.Directory]::CreateDirectory("$PSScriptRoot/dist/releases") | Out-Null
 [IO.File]::Move("$staging/package.zip", $archive)
+[IO.File]::Move("$staging/package.sha256", "$archive.sha256")
+if (Test-Path "$staging/package.sig") { [IO.File]::Move("$staging/package.sig", "$archive.sig") }
 [IO.Directory]::Move($staging, $release)
 Get-FileHash -LiteralPath $archive -Algorithm SHA256

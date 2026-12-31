@@ -56,7 +56,8 @@ internal sealed partial class SettingsWindow : Form
         _ => MouseLabel(_view.Options.MouseKey)
     };
     private string Tr(string zh, string en) => IsChinese ? zh : en;
-    private static string VersionText => "v" + typeof(SettingsWindow).Assembly.GetName().Version!.ToString(3);
+    internal string UniversalCaption => Tr("通用", "Universal");
+    private string VersionText => _view.UpdateStatus ?? "v" + Updates.Release.Current;
 
     internal SettingsWindow(SettingsView view, SettingsActions actions)
     {
@@ -149,7 +150,7 @@ internal sealed partial class SettingsWindow : Form
 
     internal void RefreshState(SettingsView view)
     {
-        if (_view.Chinese != view.Chinese || _view.DictationKey != view.DictationKey ||
+        if (_view.Chinese != view.Chinese || _view.UpdateStatus != view.UpdateStatus || _view.DictationKey != view.DictationKey ||
             _view.Options.MouseKey != view.Options.MouseKey || _view.ControlKey != view.ControlKey)
             Hint(TooltipKind.None);
         if (view.Dark != _palette.Dark) ApplyPalette(view.Dark);
@@ -288,6 +289,7 @@ internal sealed partial class SettingsWindow : Form
             case Id.SoundSwitch: _actions.Post(new Configure(p with { Sounds = !p.Sounds })); break;
             case Id.StartupSwitch: _actions.Login(!_view.Startup); break;
             case Id.AutoListenSwitch: _actions.AutoListen(!_view.Options.AutoListen); break;
+            case Id.AutoUpdateSwitch: _actions.AutoUpdate?.Invoke(!_view.Options.AutoUpdate); break;
             case Id.FooterLanguage: _popup = PopupKind.Language; break;
             case Id.LanguageChinese: case Id.LanguageEnglish: _actions.Language(id == Id.LanguageChinese); break;
             case Id.FooterTheme: _popup = PopupKind.Theme; break;
@@ -321,7 +323,7 @@ internal sealed partial class SettingsWindow : Form
             TooltipKind.FullEdge => Tr("四周环绕","Full Edge"),
             TooltipKind.GlowRandom => Tr("点击随机换色，右击换色不收起","Click for a random color, or right-click to keep open"),
             TooltipKind.Theme => Tr("外观","Appearance"),
-            TooltipKind.Version => Tr("点击检查更新","Click to check for updates"),
+            TooltipKind.Version => _view.UpdateStatus ?? Tr("点击检查更新","Click to check for updates"),
             TooltipKind.Dictation => _view.DictationKey,
             TooltipKind.Control => _view.ControlKey,
             TooltipKind.Mouse => MouseLabel(_view.Options.MouseKey),
@@ -332,7 +334,7 @@ internal sealed partial class SettingsWindow : Form
             TooltipKind.Hold when !CanHold => Tr("仅右 Ctrl 和鼠标键支持按住。","Only Right Ctrl and mouse buttons support Hold."),
             TooltipKind.Hold => (MouseOnlyHold ? Tr("仅鼠标键支持按住。","Only the mouse button supports Hold. ") : "") +
                 Tr("按住时停顿不结束，松开后重新计时。","Hold to ignore pauses. Release to restart the pause timer."),
-            TooltipKind.AutoUpdate => Tr("此本地体验版尚未连接更新源。","Updates are unavailable in this local build."),
+            TooltipKind.AutoUpdate => Tr("每天检查更新，安装前需经确认。","Checks daily and asks before installing."),
             _ => null
         });
     }

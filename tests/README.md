@@ -1,6 +1,6 @@
 # hooto 测试与实测依据
 
-先按[构建说明](../README.md#build)还原依赖并运行自动化测试。日常回归用 [hooto.Tests](./hooto.Tests/)，用例以替身接收发键和输入法命令。下面两个实机程序单独运行，不会随 `dotnet test` 启动。
+先按[构建说明](../README.md#build)还原依赖并运行自动化测试。日常回归用 [hooto.Tests](./hooto.Tests/)，用例以替身接收发键和输入法命令。以下独立检查程序不会随 `dotnet test` 启动。
 
 <a id="core-boundary"></a>
 
@@ -24,6 +24,10 @@
 |---|---|---|
 | 键盘或鼠标手势 | [DesktopTests](./hooto.Tests/DesktopTests.cs) 核对右 Ctrl 短脉冲与轻按边界。[MouseControlTests](./hooto.Tests/MouseControlTests.cs) 核对键鼠重叠按住时的最后一次松手 | G6 映射右 Ctrl 走键盘路径。原生鼠标绑定需另试选定键的拦截、滚动和解绑恢复 |
 | 调整控制器和输入法的交接 | [DesktopWiringTests](./hooto.Tests/DesktopWiringTests.cs)、[ControllerTests](./hooto.Tests/ControllerTests.cs) 与 [InputDriverTests](./hooto.Tests/InputDriverTests.cs) | 分清命令返回、开录就绪和本轮结束。故障后重开时核对旧轮释放和错误记录 |
+
+## 检查便携版更新
+
+[UpdateTests](./hooto.Tests/UpdateTests.cs)覆盖版本判断、下载源切换、签名校验、文件替换和回滚。在 Windows 上另运行 `dotnet run --project tests/UpdateCheck/UpdateCheck.csproj -c Release`，用隔离的测试进程验证成功重启、启动失败恢复和交接时恢复听写三种情况。测试使用自己的目录，不启动日常使用的 hooto，也不需要麦克风或输入法。
 
 ## 按问题选择实机检查
 

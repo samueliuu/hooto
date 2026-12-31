@@ -9,7 +9,7 @@ using Hooto.Windows;
 
 namespace Hooto.Tray;
 
-internal sealed class TrayApp : ApplicationContext
+internal sealed partial class TrayApp : ApplicationContext
 {
     private readonly SettingsStore store = SettingsStore.ForUser();
     private readonly Stopwatch elapsed = Stopwatch.StartNew();
@@ -87,6 +87,7 @@ internal sealed class TrayApp : ApplicationContext
         timer.Tick += (_, _) =>
         {
             RefreshIcon();
+            PollUpdates();
             if (elapsed.ElapsedMilliseconds >= nextRefresh && settings is { Visible: true })
                 RefreshSettings();
             if (elapsed.ElapsedMilliseconds >= nextSave)
@@ -145,7 +146,7 @@ internal sealed class TrayApp : ApplicationContext
 
     private SettingsView View() => new(options, options.Chinese, startup, appearance,
         options.Control.Label(options.Chinese), options.Dictation.Label(options.Chinese),
-        options.Control == Shortcut.ControlDefault, usage.Read(), Dark);
+        options.Control == Shortcut.ControlDefault, usage.Read(), Dark, UpdateStatus);
 
     internal void ShowSettings()
     {
@@ -157,9 +158,9 @@ internal sealed class TrayApp : ApplicationContext
             settings = new SettingsWindow(View(), new SettingsActions(Post, ChangeStartup,
                 value => Save(options with { AutoListen = value }),
                 value => Save(options with { Chinese = value }), ChangeShortcut,
-                () => Notice(Text("此本地体验版尚未连接更新源。", "Updates are unavailable in this local build.")),
+                CheckUpdates,
                 theme => { Save(options with { Theme = theme }); menu.RefreshState(); },
-                value => Save(options with { Glow = value }), ChangeMouseControl));
+                value => Save(options with { Glow = value }), ChangeMouseControl, SetAutoUpdate));
             settings.FormClosed += (_, _) => settings = null;
             settings.StartPosition = FormStartPosition.CenterScreen;
             settings.AnimateFace(elapsed.Elapsed.TotalSeconds);
@@ -335,6 +336,9 @@ internal sealed class TrayApp : ApplicationContext
         if (disposing && !disposed)
         {
             disposed = true;
+            updateCancellation.Cancel();
+            updateCancellation.Dispose();
+            updateClient.Dispose();
             SystemEvents.PowerModeChanged -= PowerChanged;
             SystemEvents.UserPreferenceChanged -= PreferenceChanged;
             timer.Dispose();

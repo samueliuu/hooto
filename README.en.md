@@ -2,7 +2,7 @@
 
 [简体中文](./README.md) · **English** · [Quick start](#start) · [Build from source](#build) · [MIT license](./LICENSE)
 
-**[Download the latest release · Windows x64](https://github.com/samueliuu/hooto/releases/latest)**　Under Assets, download `hooto-v…-win-x64.zip`, extract the entire archive and run `hooto.exe`.
+**[Download the latest release · Windows x64](https://hooto.icu/download)** · [Alternative download on GitHub](https://github.com/samueliuu/hooto/releases/latest)　Extract the entire `hooto-v…-win-x64.zip` archive and run `hooto.exe`.
 
 **Tap Right Ctrl once and keep dictating.** Click where you want the text to go, speak, then pause. Your dictation app inserts the text and hooto starts listening for the next sentence, even if you switch windows.
 
@@ -49,7 +49,8 @@ hooto supports Universal mode and a separate Hex mode on Windows x64. You can al
 - **Shortcuts.** Stop dictation, then choose **Custom** on the **Dictation** tab. The two shortcuts must be different. **Dictation app shortcut** must match the shortcut in your dictation app. Only Right Ctrl and the assigned mouse button support the hold gesture.
 - **Timing.** Set **End sentence on pause** to 3–10 seconds. The timer only applies after you've spoken. **Stop when idle** turns off dictation after 10 minutes without speech, typing or mouse activity. You can set it to 1–60 minutes. For either timer, choose **Custom** and scroll, click the plus or minus button, or type a value.
 - **Listening glow.** On the **General** tab, choose **Top Pulse** to let the glow settle at the top of the screen or **Full Edge** to keep it moving around the edges. Both respond to your voice. Hover over an icon to see its name. Click the color swatch to pick a color. Turning the glow off preserves your choices.
-- **Sound and startup.** In **General**, configure **Sound effects**, **Launch with Windows** and **Listen on launch** independently. Use the bottom-left menus to change the language or theme. The theme follows Windows by default. Online updates are currently unavailable.
+- **Sound and startup.** In **General**, configure **Sound effects**, **Launch with Windows** and **Listen on launch** independently. Use the bottom-left menus to change the language or theme. The theme follows Windows by default.
+- **Updates.** Click the version number at the bottom right to check for updates. **Auto-update** in **General** is off by default. When enabled, hooto checks at every launch and every 6 hours while running. If a check fails, it tries again after 15 minutes. After you confirm, hooto downloads the update and waits for standby before updating in place and restarting. If the switch is disabled in an older version or you’re prompted to update manually, [download the ZIP](https://hooto.icu/download), quit hooto and extract the entire archive over your existing copy.
 
 </details>
 
@@ -66,6 +67,8 @@ hooto supports Universal mode and a separate Hex mode on Windows x64. You can al
 ## Data and privacy
 
 hooto uses your microphone to detect speech and pauses locally. It doesn't save recordings or read the text in the input field. It stores preferences and usage times in `settings.json` and `usage.json` under `%LOCALAPPDATA%\hooto\`. Your dictation app transcribes speech and inserts text. Check its privacy policy for how it handles audio and text.
+
+Update checks contact hooto.icu first and fall back to GitHub if the connection fails. The request includes your current version. It sends no audio, text you enter, settings or usage statistics.
 
 <a id="build"></a>
 
@@ -88,6 +91,8 @@ Follow the [quick start](#start) to select your mode. The [manual test guide](./
 Versions follow `0.1.N`. Increment the last number in `Version` in [hooto.csproj](./src/hooto/hooto.csproj) by one for each release, whether it contains features or fixes. For example, `0.1.100` follows `0.1.99`.
 
 After restoring dependencies, run `./publish.ps1` to create `dist/hooto-v<version>-win-x64.zip`. The script checks the mainline Git history and local archives to prevent skipped versions and overwrites. If packaging fails, fix the issue and retry with the same version.
+
+Write release notes in Chinese first, then English, separated by a line containing only `---`. Lead with any settings changes or migration steps users need to take. Group user-facing changes under **New Features**, **Improvements**, and **Bug Fixes**, omitting empty sections. Attach the Windows x64 ZIP, its SHA-256 checksum and its signature (`.sig`). Unsigned packages are available for manual download only. The [release mirror](./mirror/README.md) syncs after publication.
 
 Project notes in Chinese · [Overview](./POSITIONING.md) · [Product design](./PRODUCT.md) · [Architecture and testing](./ARCHITECTURE.md) · [Brand assets](./assets/brand/README.md)
 

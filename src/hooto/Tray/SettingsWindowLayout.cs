@@ -53,7 +53,7 @@ internal enum SettingsControl
     SoundSwitch,
     StartupSwitch,
     AutoListenSwitch,
-    AutoUpdateRow,
+    AutoUpdateSwitch,
     FooterLanguage,
     FooterTheme,
     ThemeLight,
@@ -337,7 +337,7 @@ internal sealed partial class SettingsWindow
         float manualY = SentenceTop + 46f;
         layout.Rects[SettingsControl.ManualSwitch] = new RectangleF(330f, manualY + ManualHeight/2 - 9.5f, 33f, 19f);
 
-        float universalWidth = MeasureWidth("Universal", _fonts.Key) + 14f;
+        float universalWidth = MeasureWidth(UniversalCaption, _fonts.Key) + 14f;
         float hexWidth = MeasureWidth("Hex", _fonts.Key) + 14f;
         float modeLeft = ContentRight - (universalWidth + hexWidth + 4f);
         layout.Rects[SettingsControl.ModeUniversal] = new RectangleF(modeLeft, OutputTop + 10.5f, universalWidth, 25f);
@@ -407,16 +407,16 @@ internal sealed partial class SettingsWindow
         AddTooltipAnchor(layout, TooltipKind.FullEdge, layout.Rect(SettingsControl.FullEdge));
         layout.Rects[SettingsControl.StartupSwitch] = new RectangleF(330f, 346.5f + GlowExtraHeight, 33f, 19f);
         layout.Rects[SettingsControl.AutoListenSwitch] = new RectangleF(330f, 383.5f + GlowExtraHeight, 33f, 19f);
-        layout.Rects[SettingsControl.AutoUpdateRow] = new RectangleF(ContentLeft, layout.UpdatesSheet.Y, ContentRight - ContentLeft, 44f);
+        layout.Rects[SettingsControl.AutoUpdateSwitch] = new RectangleF(330f, layout.UpdatesSheet.Top + 14.5f, 33f, 19f);
 
         foreach (var id in new[] { SettingsControl.SoundSwitch, SettingsControl.TopPulse, SettingsControl.FullEdge,
-            SettingsControl.GlowColor, SettingsControl.GlowSwitch, SettingsControl.StartupSwitch, SettingsControl.AutoListenSwitch })
+            SettingsControl.GlowColor, SettingsControl.GlowSwitch, SettingsControl.StartupSwitch, SettingsControl.AutoListenSwitch,
+            SettingsControl.AutoUpdateSwitch })
         {
             AddHit(layout, id);
             layout.FocusOrder.Add(id);
         }
-        layout.Hits.Add(new HitRegion(SettingsControl.AutoUpdateRow, layout.Rects[SettingsControl.AutoUpdateRow], Enabled: false, HandCursor: false));
-        AddTooltipAnchor(layout, TooltipKind.AutoUpdate, layout.Rects[SettingsControl.AutoUpdateRow]);
+        AddTooltipAnchor(layout, TooltipKind.AutoUpdate, layout.UpdatesSheet);
 
         layout.Chart = BuildChart(layout.Plot);
         layout.Hits.Add(new HitRegion(SettingsControl.Chart, layout.Plot, Enabled: false, HandCursor: false));

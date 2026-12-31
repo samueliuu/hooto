@@ -9,8 +9,10 @@ internal class SettingsDialog : Form
     private Palette colors;
     protected readonly Label hint;
     protected readonly Button accept;
+    private readonly TextBox? details;
 
-    internal SettingsDialog(bool chinese, bool dark, string? caption, string message, bool canCancel)
+    internal SettingsDialog(bool chinese, bool dark, string? caption, string message, bool canCancel,
+        string? action = null, string? notes = null)
     {
         Text = caption ?? "hooto";
         fonts = new FontSet(english: !chinese);
@@ -48,6 +50,25 @@ internal class SettingsDialog : Form
                 Text = chinese ? "取消" : "Cancel" };
             Controls.Add(cancel);
             CancelButton = cancel;
+            if (action != null)
+            {
+                accept.Text = action;
+                accept.SetBounds(18,114,145,32);
+                cancel.SetBounds(173,114,145,32);
+            }
+            if (notes != null)
+            {
+                ClientSize = new Size(336,344);
+                hint.Height = 234;
+                details = new TextBox { Bounds = new Rectangle(28,56,280,210), Multiline = true,
+                    ReadOnly = true, ScrollBars = ScrollBars.Vertical, BorderStyle = BorderStyle.None,
+                    BackColor = colors.Paper, ForeColor = colors.Ink, Font = fonts.Body,
+                    Text = notes, TabStop = false };
+                Controls.Add(details);
+                details.BringToFront();
+                accept.Top = cancel.Top = 294;
+                ActiveControl = cancel;
+            }
         }
         edge = new WindowEdge(this);
     }
@@ -64,6 +85,11 @@ internal class SettingsDialog : Form
         BackColor = colors.Soft;
         ForeColor = colors.Ink;
         hint.BackColor = colors.Paper;
+        if (details != null)
+        {
+            details.BackColor = colors.Paper;
+            details.ForeColor = colors.Ink;
+        }
         Invalidate(true);
     }
 

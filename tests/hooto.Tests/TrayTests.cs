@@ -366,6 +366,88 @@ public sealed class TrayTests
     }
 
     [Fact]
+    public void AutoUpdatePersistsAndDefaultsToOffForLegacySettings()
+    {
+        string path = Path.Combine(AppContext.BaseDirectory, "test-data", Guid.NewGuid().ToString(), "settings.json");
+        var store = new SettingsStore(path);
+        Assert.False(Options.Default.AutoUpdate);
+        Assert.False(store.Load().AutoUpdate);
+
+        var saved = Options.Default with { AutoUpdate = true };
+        store.Save(saved);
+        Assert.True(store.Load().AutoUpdate);
+
+        File.WriteAllText(path, """{"Mode":"Hex","Preferences":{"Yolo":false},"AutoListen":true}""");
+        var legacy = store.Load();
+        Assert.False(legacy.AutoUpdate);
+        Assert.True(legacy.AutoListen);
+    }
+
+    [Fact]
+    public Task AutoUpdateSwitchTogglesByMouseAndKeyboardAndShowsItsState() => Sta(() =>
+    {
+        var view = new SettingsView(Options.Default, true, false, FaceState.Off, "右 Ctrl", "右 Alt", true,
+            new UsageView(default, default, default, []));
+        var changes = new List<bool>();
+        using var form = new SettingsWindow(view, new SettingsActions(_ => Assert.Fail(), _ => Assert.Fail(),
+            _ => Assert.Fail(), _ => Assert.Fail(), (_, _) => Assert.Fail(), () => Assert.Fail(), _ => Assert.Fail(),
+            null, null, value =>
+            {
+                changes.Add(value);
+                view = view with { Options = view.Options with { AutoUpdate = value } };
+            }));
+        form.SelectGeneral(true);
+
+        const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        var down = typeof(SettingsWindow).GetMethod("OnMouseDown", flags)!;
+        var up = typeof(SettingsWindow).GetMethod("OnMouseUp", flags)!;
+        var key = typeof(SettingsWindow).GetMethod("ProcessCmdKey", flags)!;
+
+        Bitmap Render()
+        {
+            var bitmap = new Bitmap(form.Width, form.Height);
+            form.DrawToBitmap(bitmap, form.ClientRectangle);
+            return bitmap;
+        }
+        bool WhiteAt(Bitmap image, float x, float y)
+        {
+            var pixel = image.GetPixel((int)MathF.Round(x * form.LayoutState.Scale), (int)MathF.Round(y * form.LayoutState.Scale));
+            return pixel.R > 240 && pixel.G > 240 && pixel.B > 240;
+        }
+
+        var rect = form.LayoutState.Rect(SettingsControl.AutoUpdateSwitch);
+        Assert.Equal(form.LayoutState.Rect(SettingsControl.AutoListenSwitch).Size, rect.Size);
+        Assert.True(form.LayoutState.UpdatesSheet.Contains(rect));
+        Assert.True(form.LayoutState.UpdatesSheet.Bottom < form.LayoutState.Rect(SettingsControl.FooterLanguage).Top);
+        Assert.Equal(SettingsControl.AutoUpdateSwitch, form.Hit(new PointF(rect.Left + 2, rect.Top + rect.Height / 2)));
+        Assert.Contains(SettingsControl.AutoUpdateSwitch, form.LayoutState.FocusOrder);
+
+        using (var off = Render())
+        {
+            Assert.True(WhiteAt(off, rect.Left + 9.5f, rect.Top + 9.5f));
+            Assert.False(WhiteAt(off, rect.Right - 9.5f, rect.Top + 9.5f));
+        }
+
+        var center = new Point((int)MathF.Round((rect.X + rect.Width / 2) * form.LayoutState.Scale),
+            (int)MathF.Round((rect.Y + rect.Height / 2) * form.LayoutState.Scale));
+        down.Invoke(form, [new MouseEventArgs(MouseButtons.Left, 1, center.X, center.Y, 0)]);
+        up.Invoke(form, [new MouseEventArgs(MouseButtons.Left, 1, center.X, center.Y, 0)]);
+        Assert.Equal(new[] { true }, changes);
+        form.RefreshState(view);
+
+        using (var on = Render())
+        {
+            Assert.False(WhiteAt(on, rect.Left + 9.5f, rect.Top + 9.5f));
+            Assert.True(WhiteAt(on, rect.Right - 9.5f, rect.Top + 9.5f));
+        }
+
+        int tabs = form.LayoutState.FocusOrder.IndexOf(SettingsControl.AutoUpdateSwitch) + 1;
+        for (int i = 0; i < tabs; i++) key.Invoke(form, [new Message(), Keys.Tab]);
+        key.Invoke(form, [new Message(), Keys.Enter]);
+        Assert.Equal(new[] { true, false }, changes);
+    });
+
+    [Fact]
     public async Task TrayFramesMatchTheThreeStatesAndSoundsLoad()
     {
         await Sta(() =>
@@ -559,6 +641,26 @@ public sealed class TrayTests
     });
 
     [Fact]
+    public Task UniversalModeButtonFollowsTheLanguageAndKeepsHexOnTheRight() => Sta(() =>
+    {
+        var view = new SettingsView(Options.Default, true, true, FaceState.Off, "右 Ctrl", "右 Alt", true,
+            new UsageView(default, default, default, []));
+        using var form = new SettingsWindow(view, new SettingsActions(_ => { }, _ => { }, _ => { }, _ => { },
+            (_, _) => { }, () => { }, _ => { }));
+        Assert.Equal("通用", form.UniversalCaption);
+        var chinese = form.LayoutState.Rect(SettingsControl.ModeUniversal);
+        Assert.True(chinese.Right < form.LayoutState.Rect(SettingsControl.ModeHex).Left);
+        form.RefreshState(view with { Chinese = false });
+        Assert.Equal("Universal", form.UniversalCaption);
+        var english = form.LayoutState.Rect(SettingsControl.ModeUniversal);
+        Assert.True(chinese.Width < english.Width, $"Chinese {chinese.Width}, English {english.Width}");
+        Assert.True(english.Right < form.LayoutState.Rect(SettingsControl.ModeHex).Left);
+        form.RefreshState(view);
+        Assert.Equal("通用", form.UniversalCaption);
+        Assert.Equal(chinese, form.LayoutState.Rect(SettingsControl.ModeUniversal));
+    });
+
+    [Fact]
     public Task GlowStyleIconsShowLocalizedHoverTooltips() => Sta(() =>
     {
         var view = new SettingsView(Options.Default, true, true, FaceState.Off, "右 Ctrl", "右 Alt", true,
@@ -665,7 +767,7 @@ public sealed class TrayTests
     public Task SettingsDialogsUseTheAppPaletteAndKeepSaveLeftOfCancel(bool dark) => Sta(() =>
     {
         using var shortcut = new ShortcutDialog(true, Shortcut.ControlDefault, dark);
-        using var notice = new SettingsDialog(true, dark, null, "此本地体验版尚未连接更新源。", false);
+        using var notice = new SettingsDialog(true, dark, null, "已是最新版本。", false);
         foreach (var dialog in new[] { shortcut, notice })
         {
             Assert.Equal(Palette.For(dark).Soft, dialog.BackColor);
@@ -676,6 +778,32 @@ public sealed class TrayTests
         Assert.True(((Button)shortcut.AcceptButton!).Right < ((Button)shortcut.CancelButton!).Left);
         Assert.False(((Button)shortcut.AcceptButton).Enabled);
         Assert.Equal("确定", ((Button)notice.AcceptButton!).Text);
+    });
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public Task UpdateDialogsUseTheSettingsThemeAndKeepNotesAboveActions(bool dark) => Sta(() =>
+    {
+        using var manual = new SettingsDialog(true, dark, null, "当前目录无写入权限，请手动更新。", true, "前往下载页");
+        using var offer = new SettingsDialog(false, dark, "v1.0.0", "", true, "Update and restart", "Bug fixes");
+        foreach (var dialog in new[] { manual, offer })
+        {
+            var accept = (Button)dialog.AcceptButton!;
+            var cancel = (Button)dialog.CancelButton!;
+            Assert.True(accept.Right < cancel.Left);
+            Assert.Equal(accept.Size, cancel.Size);
+            Assert.True(dialog.ClientRectangle.Contains(cancel.Bounds));
+            Assert.Equal(Palette.For(dark).Soft, dialog.BackColor);
+            dialog.ApplyPalette(Palette.For(!dark));
+            Assert.Equal(Palette.For(!dark).Soft, dialog.BackColor);
+        }
+        var notes = Assert.Single(offer.Controls.OfType<TextBox>());
+        Assert.True(notes.ReadOnly);
+        Assert.Equal("Bug fixes", notes.Text);
+        Assert.True(notes.Bottom < ((Button)offer.AcceptButton!).Top);
+        Assert.Equal(Palette.For(!dark).Paper, notes.BackColor);
+        Assert.Equal(Palette.For(!dark).Ink, notes.ForeColor);
     });
 
     [Fact]

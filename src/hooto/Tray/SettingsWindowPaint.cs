@@ -377,7 +377,7 @@ internal sealed partial class SettingsWindow
             Duration(true);
             Row(Tr("模式","Mode"),OutputTop+23);
             bool hex=_view.Options.Mode==Mode.Hex;
-            Choice(Id.ModeUniversal,"Universal",!hex);
+            Choice(Id.ModeUniversal,UniversalCaption,!hex);
             Choice(Id.ModeHex,"Hex",hex);
             Rule(OutputTop+46);
             Row("YOLO",OutputTop+69);
@@ -397,10 +397,7 @@ internal sealed partial class SettingsWindow
             Switch(Id.StartupSwitch,Tr("随 Windows 启动","Launch with Windows"),_view.Startup);
             Switch(Id.AutoListenSwitch,Tr("启动即听写","Listen on launch"),_view.Options.AutoListen);
             Card(l.UpdatesSheet);
-            float updateY=l.UpdatesSheet.Top+24;
-            Row(Tr("自动更新","Auto-update"),updateY,c.Dim);
-            Panel(new(330,updateY-9.5f,33,19),9.5f,Palette.Blend(c.Paper,c.Dim,.35f));
-            Dot(339.5f,updateY,6.5f,Color.White);
+            Switch(Id.AutoUpdateSwitch,Tr("自动更新","Auto-update"),_view.Options.AutoUpdate);
         }
         Line(0,FooterTop,WindowWidth,FooterTop,c.Stroke);
         var lang=l.Rect(Id.FooterLanguage);
@@ -418,7 +415,7 @@ internal sealed partial class SettingsWindow
         if (Focus(Id.FooterTheme) || _popup == PopupKind.Theme) Panel(theme,6,c.Hover);
         ThemeIcon(_view.Options.Theme,theme.X+14,footerY);
         Arrow(theme.Right-10,footerY);
-        Center(VersionText,l.Rect(Id.FooterVersion),f.Small,Focus(Id.FooterVersion)?c.Accent:c.Dim);
+        Center(VersionText,l.Rect(Id.FooterVersion),f.Small,_view.UpdateStatus != null || Focus(Id.FooterVersion)?c.Accent:c.Dim);
         if (l.DurationEdit==null && _focus!=Id.None && l.Rects.TryGetValue(_focus,out var target))
             Panel(RectangleF.Inflate(target,2,2),6,Color.Transparent,c.Accent);
         if (l.Popup is { } popup)
