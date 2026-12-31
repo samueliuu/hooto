@@ -44,7 +44,7 @@ flowchart LR
 | [Core/Turn.cs](./src/hooto/Core/Turn.cs) | 单轮说话记录、截止时刻、结束原因、一次性动作 | 静音和回车判定 |
 | [Runtime/Controller.cs](./src/hooto/Runtime/Controller.cs) | 串行调度核心，执行动作并投递结果 | 时间、取消、异步回调顺序 |
 | [Input/InputDriver.cs](./src/hooto/Input/InputDriver.cs) · [HexClient.cs](./src/hooto/Input/HexClient.cs) | 两种模式共用一轮操作和观察流程。Hex 本机协议独立处理 | 输入法开停、取消、回车与状态 |
-| [Windows/WindowsKeys.cs](./src/hooto/Windows/WindowsKeys.cs) · [RecordingWindow.cs](./src/hooto/Windows/RecordingWindow.cs) | 发键和录音窗观察 | Windows 接口 |
+| [Windows/WindowsKeys.cs](./src/hooto/Windows/WindowsKeys.cs) · [RecordingWindow.cs](./src/hooto/Windows/RecordingWindow.cs) · [WindowSurvey.cs](./src/hooto/Windows/WindowSurvey.cs) · [BubbleDiscovery.cs](./src/hooto/Windows/BubbleDiscovery.cs) | 发键、枚举窗口、选择和跟踪本轮录音窗 | Windows 接口 |
 | [Windows/RawInputWindow.cs](./src/hooto/Windows/RawInputWindow.cs) · [MouseControlHook.cs](./src/hooto/Windows/MouseControlHook.cs) | 识别键盘和鼠标控制手势，合并键鼠活动 | 全局输入 |
 | [Audio/VoiceMonitor.cs](./src/hooto/Audio/VoiceMonitor.cs) · [SileroVad.cs](./src/hooto/Audio/SileroVad.cs) | 麦克风采集、Silero 推理、报告人声变化 | 人声判定 |
 | [Tray/TrayApp.cs](./src/hooto/Tray/TrayApp.cs) · [Face.cs](./src/hooto/Tray/Face.cs) · [TrayMenu.cs](./src/hooto/Tray/TrayMenu.cs) | 图标动画、鼠标、菜单和提示音 | 桌面交互见 D18 |
@@ -157,19 +157,21 @@ flowchart LR
 
 ### 通用模式
 
-1. **开始**。在 WinForms 消息线程订阅录音窗的显示和隐藏通知。首次枚举窗口，之后按本轮观察结果复查可见性。确认处于可启动状态后发送一次右 Alt。观察到本轮录音窗由隐藏变为可见，报告 Ready。
+1. **开始**。先建立窗口观察，等已知录音窗空闲、修饰键松开。在发出配置的听写快捷键前记录可见窗口，发键后确认本轮录音窗出现，报告 Ready。此时输入法已经收音，用户随时可以开口。
 2. **正常结束**。静音到期且录音窗仍在时发送第二次右 Alt。观察到该窗从可见变为隐藏，报告 Ended。结束动作已经发出时不再重复按键。
 3. **重说**。在收音期间由 hooto 取消时发一次 Esc。用户自己按 Esc 时放行原始按键，不代按第二次。等本轮实际结束后再接下一轮。
 4. **回车**。只有第 3 节允许时，通用适配器执行一次 Enter。发出后即可安排下轮，不等目标应用回复。
 
-**观察什么。** 只观察输入法自身的录音窗。使用 [SetWinEventHook](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setwineventhook) 的进程外通知，配合 [IsWindowVisible](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-iswindowvisible) 在发键前、事件后和超时前复核。通知回调保持短小。按本轮窗口身份过滤重复通知。先订阅再读取当前值，防止错过变化。若目标进程消失，按失联处理。
+**发现录音窗。** [WindowSurvey](./src/hooto/Windows/WindowSurvey.cs) 枚举顶层窗口。排除发键前已可见的窗口、hooto 自己的窗口、当前前台窗口、最小化和被系统隐藏的窗口。新窗口须无完整标题栏，并具备弹出、置顶、工具窗或不激活等悬浮特征之一。全程不读进程名、类名、标题、位置或尺寸。
 
 
-[BubbleRegion.cs](./src/hooto/Windows/BubbleRegion.cs) 只裁剪已核验的叭哥说录音窗，在自动开始前设置空区域，手动接管或释放本轮时还原。录音状态仍以原窗口的可见标志和显示、隐藏事件为准。若异常中断，启动时仅恢复带有 hooto 标记的空区域。
+**确认与跟踪。** [BubbleDiscovery](./src/hooto/Windows/BubbleDiscovery.cs) 优先复用上一轮重新出现的窗口。首次发现或窗口重建时，等待唯一候选持续至少 100 毫秒。多个候选同时出现时不抢选。确认后只复查这一扇窗，直到本轮结束。切换应用、打开其他窗口和气泡缩放均不触发重选。控制器仅在内存中保留上一扇窗的句柄、进程号和线程号，以防句柄被复用。
 
-**首个识别样本**为网易叭哥说，使用进程 `bageshuo.exe`、窗口类 `Tauri Window`、标题 `网易叭哥说录音` 组合定位，实机再核对窗口所属进程。匹配数据留在通用适配器内部。其他输入法若窗口特征不同，只补充经过验证的识别数据。支持同样的快捷键不保证能识别它的录音窗。这与限制在哪个目标应用输入无关。
+[RecordingWindow](./src/hooto/Windows/RecordingWindow.cs) 用 [SetWinEventHook](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setwineventhook) 接收显隐通知，再读窗口可见标志。若本轮窗口被销毁或归属变化，按失联处理，不当作正常结束。下一轮丢弃失效身份。首次开启前尚无已知窗口，无法判断一个原本可见的浮窗是否正在听写，首次使用应从输入法空闲时开始。
 
-**能力边界。** 通用模式按用户决定只依据悬浮窗和当前操作阶段，不读输入法日志、输入框或剪贴板。可见是就绪的近似信号，隐藏只表明该窗口结束显示。停录后用户按 Esc 时，若输入法取消和正常出字呈现相同的显隐变化，hooto 无法区分两者。按 D10 保留输入法处理权，沿用本轮正常结束规则，不承诺此时一定拦住回车。空结果同理。这个限制须在验收中如实记录，不据此增加文字检测。
+[BubbleRegion.cs](./src/hooto/Windows/BubbleRegion.cs) 在首次确认后尝试裁剪气泡。续录时可在发键前裁剪已知的空闲录音窗。手动接管或释放本轮时还原，异常重启时只恢复带有 hooto 标记的空区域。裁剪不改变录音窗的可见标志。
+
+**能力边界。** 按[产品责任边界](./PRODUCT.md#责任边界)，通用模式只依据本轮录音悬浮窗的显隐和当前操作阶段判断听写进度。可见是就绪的近似信号，正常停录后隐藏是本轮结束的信号。适配层不推断识别结果，不读取输入法日志、输入框或剪贴板。控制中心依据上表决定是否回车和续录。
 
 ### Hex 模式
 
@@ -205,7 +207,7 @@ flowchart LR
 
 **人声。** [ONNX Runtime CPU](https://onnxruntime.ai/docs/get-started/with-csharp.html) 使用一个 `InferenceSession`，单路顺序推理。照 [Silero v6.3 官方封装](https://github.com/snakers4/silero-vad/blob/v6.3/src/silero_vad/utils_vad.py#L104-L141) 将上一帧末尾 64 个样本与本帧 512 个样本拼成 `input[1,576]`。另有标量 `sr=16000`（Int64）和 `state[2,1,128]`。每次传回 `stateN`，新音频流从零初始化。初始人声概率阈值 0.5，作为内部校准值。只报人声起止及采集时间。轮次开始时同步当前人声状态，清空上一轮开口标记。没有有效音频或队列溢出时报告采集故障，不能触发正常结束。关闭释放音频流，不保存音频、不转写。
 
-**计时参数。** [WindowsKeys](./src/hooto/Windows/WindowsKeys.cs) 按下右 Alt 后等待 40 毫秒再释放。[InputDriver](./src/hooto/Input/InputDriver.cs) 等待状态变化时，通用模式每 250 毫秒复查一次，Hex 每 100 毫秒复查一次。Hex 单次请求限时 800 毫秒。[Session](./src/hooto/Core/Session.cs) 等待输入法空闲和确认开录各限 3 秒。正常收尾周期为 15 秒，慢识别处理见第 6 节。
+**计时参数。** [WindowsKeys](./src/hooto/Windows/WindowsKeys.cs) 按下右 Alt 后等待 40 毫秒再释放。[InputDriver](./src/hooto/Input/InputDriver.cs) 等待状态变化时，通用模式发现窗口期间每 40 毫秒复查一次，其他阶段每 250 毫秒复查一次，Hex 每 100 毫秒复查一次。Hex 单次请求限时 800 毫秒。[Session](./src/hooto/Core/Session.cs) 等待输入法空闲和确认开录各限 3 秒。正常收尾周期为 15 秒，慢识别处理见第 6 节。
 
 ## 6. 启动、关闭与交付
 
@@ -247,6 +249,6 @@ flowchart LR
 | 输入法提前停录 | 直接接下一轮的右 Alt，不补停录，不发 Enter |
 | 已关闭或切换后收到旧轮结束 | 不产生按键 |
 
-真机检查还要对照[产品验收边界](./PRODUCT.md#acceptance)，分别记录正常出字、停录后按 Esc 和识别空结果时的悬浮窗变化、实际出字与回车次数。若无法区分取消、空结果和正常出字且发生误回车，保留实测结果，交由用户判断能否接受。该项不能记为通过。
+真机检查按[产品验收边界](./PRODUCT.md#acceptance)判定。记录谁发起停录、本轮结束信号、YOLO 设置、hooto 实际按回车的次数和下一轮就绪时间。通用模式正常停录后，无论输入法是否出字，都按同一行规则验收。
 
 **可复核的模型基准。** 本机 `silero-vad 6.3` 的 `silero_vad.onnx`，SHA-256 为 `F6F4407B41E05E277E7F5CFD9B9AE957B1DFE763C6076A934734C0B448E09B31`。用 Python ONNX Runtime 1.20.1 CPU 对全零输入连续推理三帧，得到 0.010820、0.013652、0.012060。清零状态再跑，结果重复。用作 C# 输入维度、状态传递和重置的对照，[音频测试](./tests/hooto.Tests/AudioTests.cs)允许的绝对误差为 0.0001。静音向量不能证明真实人声检测准确率。

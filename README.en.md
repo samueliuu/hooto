@@ -4,7 +4,7 @@
 
 **Tap Right Ctrl once and keep dictating.** Click where you want the text to go, speak, then pause. Your dictation app inserts the text and hooto starts listening for the next sentence, even if you switch windows.
 
-hooto works with NetEase 叭哥说 or Hex on Windows x64. You can also control dictation with the middle mouse button or a side button.
+hooto supports Universal mode and a separate Hex mode on Windows x64. You can also control dictation with the middle mouse button or a side button.
 
 <table>
   <tr>
@@ -21,9 +21,9 @@ hooto works with NetEase 叭哥说 or Hex on Windows x64. You can also control d
 
 ## Quick start
 
-1. **Set up your dictation app.** Check that your microphone works. Start either NetEase 叭哥说 or Hex and set **Right Alt** to start dictation on the first tap and stop it on the next. In 叭哥说, enable automatic text insertion.
+1. **Set up your dictation app.** Start the app and leave it idle. Universal mode looks for a separate floating window that appears when listening starts and hides when processing ends. Use an app that toggles dictation with one shortcut, cancels with Esc, and inserts text automatically.
 2. **Run hooto.** Extract the entire `hooto-v<version>-win-x64.zip` archive. Keep the files together and run `hooto.exe`. The package includes the .NET runtime. If you have the source code instead, [build from source](#build).
-3. **Choose a mode.** Right-click the face in the Windows system tray and open **Settings → Dictation → Mode**. Choose **Universal** for 叭哥说 or **Hex** for Hex. If the interface is in Chinese, open **设置** and select **English** from the language menu at the bottom left.
+3. **Choose a mode.** Right-click the face in the Windows system tray and open **Settings → Dictation → Mode**. Choose **Hex** for Hex or **Universal** for an app that works as described above. Match the dictation shortcut to your app. The default is **Right Alt**, and key combinations also work. If the interface is in Chinese, open **设置** and select **English** from the language menu at the bottom left.
 
 > **Check the Enter key setting before dictating into a chat.** In Universal mode, **YOLO** is on by default. It presses Enter automatically, which can send a message. Turn it off to insert text only. hooto doesn't check whether new text appeared. In Hex mode, Hex controls Enter.
 
@@ -56,7 +56,7 @@ hooto works with NetEase 叭哥说 or Hex on Windows x64. You can also control d
 
 - If a yellow exclamation mark appears, hover over it. hooto tries to recover once. If the error persists, check that your dictation app is running and the microphone works, then tap the control key to retry.
 - Right-click the tray icon to see how long hooto has been active or on standby. Starting the next sentence automatically keeps the timer running. Totals and the daily chart in **General** exclude time when the PC is asleep or hooto is closed.
-- hooto hides the 叭哥说 recording bubble during automatic dictation. When you take manual control of a sentence, the bubble returns and the glow disappears until the next sentence. Hex keeps its own interface.
+- Universal mode tries to hide the recording bubble. It may appear briefly the first time hooto detects it or when the app recreates it. When you take manual control of a sentence, the bubble returns and the glow disappears until the next sentence. Hex keeps its own interface.
 - Stopping or redoing a sentence cancels the current recording and any pending Enter keypress from hooto. hooto can't recall audio already submitted to Hex or cancel an Enter keypress that Hex has scheduled.
 
 </details>
