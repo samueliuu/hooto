@@ -92,7 +92,7 @@ Versions follow `0.1.N`. Increment the last number in `Version` in [hooto.csproj
 
 After restoring dependencies, run `./publish.ps1` to create `dist/hooto-v<version>-win-x64.zip`. The script checks the mainline Git history and local archives to prevent skipped versions and overwrites. If packaging fails, fix the issue and retry with the same version.
 
-Write release notes in Chinese first, then English, separated by a line containing only `---`. Lead with any settings changes or migration steps users need to take. Group user-facing changes under **New Features**, **Improvements**, and **Bug Fixes**, omitting empty sections. Attach the Windows x64 ZIP, its SHA-256 checksum and its signature (`.sig`). Unsigned packages are available for manual download only. The [release mirror](./mirror/README.md) syncs after publication.
+Write release notes in Chinese first, then English, separated by a line containing only `---`. Lead with any settings changes or migration steps users need to take. Group user-facing changes under **New Features**, **Improvements**, and **Bug Fixes**, omitting empty sections. Attach the Windows x64 ZIP, its SHA-256 checksum and its signature (`.sig`). Unsigned packages are available for manual download only. The website release service syncs after publication.
 
 Project notes in Chinese · [Overview](./POSITIONING.md) · [Product design](./PRODUCT.md) · [Architecture and testing](./ARCHITECTURE.md) · [Brand assets](./assets/brand/README.md)
 

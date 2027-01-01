@@ -5,3 +5,5 @@ dist/
 **/obj/
 **/TestResults/
 /todo.md
+/website/
+/mirror/

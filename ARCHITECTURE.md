@@ -222,7 +222,7 @@ flowchart LR
 
 发布步骤和[版本规则](./README.md#release)见 README。发布脚本在 `dist/releases/v<版本号>/hooto/` 生成自包含目录。日常运行路径固定为 `dist/hooto/hooto.exe`，以保持托盘和开机启动路径稳定。
 
-**便携版更新。** [托盘](./src/hooto/Tray/TrayUpdates.cs)负责检查时机、用户确认和待机判断。[版本服务](./src/hooto/Updates/Releases.cs)优先访问[官网镜像](./mirror/README.md)，网络故障时回退到 GitHub。只接受更高的正式版本。缺少签名或摘要时提示手动更新，校验失败时停止。解压前验证 SHA-256 和 ECDSA 签名，再核对程序集版本。
+**便携版更新。** [托盘](./src/hooto/Tray/TrayUpdates.cs)负责检查时机、用户确认和待机判断。[版本服务](./src/hooto/Updates/Releases.cs)优先访问官网更新服务，网络故障时回退到 GitHub。只接受更高的正式版本。缺少签名或摘要时提示手动更新，校验失败时停止。解压前验证 SHA-256 和 ECDSA 签名，再核对程序集版本。
 
 [更新进程](./src/hooto/Updates/PortableUpdate.cs)从暂存目录启动。原进程再次确认可以退出后才交接，若已恢复听写则取消交接。更新进程等原进程退出后，在原可执行文件所在目录逐文件备份和替换。新版进入消息循环后确认启动，启动失败则回滚。回滚不完整时提示手动更新并保留 `%LOCALAPPDATA%\hooto\updates\<本次更新编号>\previous\` 中的备份。
 

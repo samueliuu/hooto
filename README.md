@@ -92,6 +92,6 @@ dotnet run --project src/hooto/hooto.csproj -c Release --no-restore
 
 还原依赖后运行 `./publish.ps1`，生成 `dist/hooto-v<版本号>-win-x64.zip`。脚本核对 Git 主线中的版本变更和本地压缩包，防止跳号或覆盖。打包失败时，修复后用原号重试。
 
-GitHub Release 先写中文，再写英文，两段之间用单独一行 `---` 分隔。需要用户调整设置或手动迁移时，先写明操作。其余变化按「新功能」「改进」「问题修复」分组，省略空组。附上 Windows x64 压缩包、SHA-256 校验文件和签名（`.sig`）。无签名的包仅供手动下载。发布后由[更新镜像](./mirror/README.md)自动同步。
+GitHub Release 先写中文，再写英文，两段之间用单独一行 `---` 分隔。需要用户调整设置或手动迁移时，先写明操作。其余变化按「新功能」「改进」「问题修复」分组，省略空组。附上 Windows x64 压缩包、SHA-256 校验文件和签名（`.sig`）。无签名的包仅供手动下载。发布后自动同步到官网更新服务。
 
 [产品定位](./POSITIONING.md) · [产品设计](./PRODUCT.md) · [架构和验证](./ARCHITECTURE.md) · [品牌素材](./assets/brand/README.md) · [MIT 许可](./LICENSE) · [第三方材料](./THIRD_PARTY.md)
