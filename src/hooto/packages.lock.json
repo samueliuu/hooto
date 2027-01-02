@@ -2,12 +2,6 @@
   "version": 1,
   "dependencies": {
     "net10.0-windows7.0": {
-      "Avalonia.Angle.Windows.Natives": {
-        "type": "Direct",
-        "requested": "[2.1.27548.20260419, )",
-        "resolved": "2.1.27548.20260419",
-        "contentHash": "l17nI3XVDN3oMnpjf2pnmJg0YTwK4m6NLsn/itAjDMdObTFxN77D5F1M9sRMSfViSY3KKcse1ROczwgoWLJsnA=="
-      },
       "Microsoft.ML.OnnxRuntime": {
         "type": "Direct",
         "requested": "[1.32.0, )",
@@ -25,12 +19,6 @@
         "dependencies": {
           "NAudio.Core": "2.2.1"
         }
-      },
-      "TerraFX.Interop.Windows": {
-        "type": "Direct",
-        "requested": "[10.0.26100.6, )",
-        "resolved": "10.0.26100.6",
-        "contentHash": "QjL9vliSWmscUv6A7bjvsryHjYnY0norqvCNcLXSdEy1VIIzMF6FiS7BuvLTBuGUeN9FY4zJbU65OsHEv7jG9A=="
       },
       "Microsoft.ML.OnnxRuntime.Managed": {
         "type": "Transitive",
@@ -52,12 +40,6 @@
       }
     },
     "net10.0-windows7.0/win-x64": {
-      "Avalonia.Angle.Windows.Natives": {
-        "type": "Direct",
-        "requested": "[2.1.27548.20260419, )",
-        "resolved": "2.1.27548.20260419",
-        "contentHash": "l17nI3XVDN3oMnpjf2pnmJg0YTwK4m6NLsn/itAjDMdObTFxN77D5F1M9sRMSfViSY3KKcse1ROczwgoWLJsnA=="
-      },
       "Microsoft.ML.OnnxRuntime": {
         "type": "Direct",
         "requested": "[1.32.0, )",

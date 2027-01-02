@@ -334,7 +334,7 @@ internal sealed partial class SettingsWindow : Form
             TooltipKind.Hold when !CanHold => Tr("仅右 Ctrl 和鼠标键支持按住。","Only Right Ctrl and mouse buttons support Hold."),
             TooltipKind.Hold => (MouseOnlyHold ? Tr("仅鼠标键支持按住。","Only the mouse button supports Hold. ") : "") +
                 Tr("按住时停顿不结束，松开后重新计时。","Hold to ignore pauses. Release to restart the pause timer."),
-            TooltipKind.AutoUpdate => Tr("每天检查更新，安装前需经确认。","Checks daily and asks before installing."),
+            TooltipKind.AutoUpdate => Tr("后台自动下载并验签，在你空闲几秒不碰键鼠时自动重启升级。","Downloads updates in the background and restarts when you're idle."),
             _ => null
         });
     }

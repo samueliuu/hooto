@@ -16,7 +16,8 @@ internal sealed record Options(Mode Mode, Preferences Preferences, bool AutoList
     public static Options Default => new(Mode.Universal, new Preferences());
     public GlowOptions Glow { get; init; } = new();
     public MouseKey MouseKey { get; init; } = MouseKey.None;
-    public bool AutoUpdate { get; init; }
+    public bool AutoUpdate { get; init; } = true;
+    public bool StartupInitialized { get; init; }
     internal Shortcut Control => ControlKey ?? Shortcut.FromLegacy(Hotkey);
     internal Shortcut Dictation => DictationKey ?? Shortcut.DictationDefault;
     internal bool IsDark(bool systemDark) => Theme switch
@@ -41,10 +42,21 @@ internal sealed class SettingsStore(string file, string? legacy = null)
             new NamedEnumConverter<GlowStyle>() }
     };
 
-    private static string Local => Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-    internal static string Folder => Path.Combine(Local, "hooto");
-    internal static SettingsStore ForUser() => new(Path.Combine(Folder, "settings.json"),
-        Path.Combine(Local, "Sayso", "settings.json"));
+    internal static string Local =>
+        Environment.GetEnvironmentVariable("HOOTO_LOCALAPPDATA") is { Length: > 0 } custom
+            ? custom
+            : Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+    internal static bool IsTestEnvironment =>
+        Environment.GetEnvironmentVariable("HOOTO_TEST_HOME") is { Length: > 0 };
+    internal static string Folder
+    {
+        get
+        {
+            if (Environment.GetEnvironmentVariable("HOOTO_TEST_HOME") is { Length: > 0 } testHome) return testHome;
+            return Path.Combine(Local, Updates.ManagedUpdate.IsManagedInstall ? "hooto" : "hooto-dev");
+        }
+    }
+    internal static SettingsStore ForUser() => new(Path.Combine(Folder, "settings.json"));
 
     private sealed class NamedEnumConverter<T> : JsonConverter<T> where T : struct, Enum
     {
@@ -102,20 +114,35 @@ internal sealed class SettingsStore(string file, string? legacy = null)
 internal static class Startup
 {
     private const string Run = @"Software\Microsoft\Windows\CurrentVersion\Run";
-    private const string Name = "hooto";
+    private static string Name =>
+        Environment.GetEnvironmentVariable("HOOTO_RUN_VALUE_NAME") is { Length: > 0 } custom
+            ? custom
+            : "hooto";
+    private static bool? memoryEnabled;
+
+    private static bool Isolated =>
+        SettingsStore.IsTestEnvironment ||
+        (!Updates.ManagedUpdate.IsManagedInstall && Name == "hooto");
 
     internal static bool Enabled
     {
         get
         {
+            if (Isolated) return memoryEnabled ?? false;
             using var key = Registry.CurrentUser.OpenSubKey(Run);
             return key?.GetValue(Name) is string;
         }
         set
         {
+            if (Isolated)
+            {
+                memoryEnabled = value;
+                return;
+            }
             using var key = Registry.CurrentUser.CreateSubKey(Run);
-            if (value) key.SetValue(Name, $"\"{Application.ExecutablePath}\"");
+            if (value) key.SetValue(Name, $"\"{Environment.ProcessPath ?? Application.ExecutablePath}\"");
             else key.DeleteValue(Name, throwOnMissingValue: false);
         }
     }
+
 }

@@ -5,7 +5,7 @@ namespace Hooto.Windows;
 internal sealed class BubbleRegion(WindowId id) : IDisposable
 {
     private readonly nint window = id.Handle;
-    private const string PropertyName = "Sayso.BubbleRegion.Hidden";
+    private const string PropertyName = "Hooto.BubbleRegion.Hidden";
     private const nint MarkerValue = 1;
 
     internal static void RestoreIfMarked(WindowId id)

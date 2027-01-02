@@ -1,6 +1,6 @@
 namespace Hooto.Lighting;
 
-// Independent of ANGLE and the graphics driver. Use the same reduced canvas as
+// Independent of the GPU shader path and graphics driver. Use the same reduced canvas as
 // the shader and only rasterize the edge strips once the entry has passed.
 internal sealed class SoftwareWave : LayeredSurface, IWaveSurface
 {
@@ -89,7 +89,7 @@ internal sealed class SoftwareWave : LayeredSurface, IWaveSurface
                 float white = 0;
                 if (entering)
                 {
-                    // The same flattened expanding front and two travelling ripples as Entrance.frag.
+                    // The same flattened expanding front and two travelling ripples as Entrance.hlsl.
                     float dx = px - w * .5f, dy = py - h * 1.04f;
                     float vx = Math.Max(Math.Abs(dx) * .72f - 28, 0);
                     float len = MathF.Sqrt(vx * vx + dy * dy);

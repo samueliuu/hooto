@@ -1,4 +1,3 @@
-using System.IO.Compression;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -39,12 +38,14 @@ public sealed class UpdateTests
 
     private static string Feed(string version, bool signed)
     {
-        var zip = $"hooto-v{version}-win-x64.zip";
+        var installer = new Release(new Version(version), "", null).InstallerName;
         return JsonSerializer.Serialize(new
         {
             tag_name = "v" + version, draft = false, prerelease = false, body = "## 修复\n---\n## Fixes",
-            assets = new object[] { new { name = zip, digest = "sha256:" + new string('1',64) },
-                new { name = zip + (signed ? ".sig" : ".sha256") } }
+            assets = signed
+                ? new object[] { new { name = installer, digest = "sha256:" + new string('1',64) },
+                    new { name = installer + ".sig" } }
+                : new object[] { new { name = installer, digest = "sha256:" + new string('1',64) } }
         });
     }
 
@@ -82,47 +83,24 @@ public sealed class UpdateTests
         {
             string url = request.RequestUri!.AbsoluteUri;
             urls.Add(url);
-            if (mirrorFails && url.StartsWith(Release.Mirror) && url.EndsWith(".zip"))
+            if (mirrorFails && url.StartsWith(Release.Mirror) && url.EndsWith(".exe"))
                 return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
             return new HttpResponseMessage(HttpStatusCode.OK)
                 { Content = new ByteArrayContent(url.EndsWith(".sig") ? new byte[64] : bytes) };
         }));
         string folder = TestFolder();
-        await Assert.ThrowsAsync<CryptographicException>(() =>
-            new Releases(client).StageAsync(release, folder, new Progress<int>(), default));
-        string mirror = Release.Mirror + release.Archive;
-        var expected = new List<string> { mirror + ".sig", mirror };
-        if (mirrorFails) expected.AddRange([release.Download + ".sig", release.Download]);
-        Assert.Equal(expected, urls);
-        Assert.Empty(Directory.EnumerateFileSystemEntries(folder));
-    }
-
-    [Fact]
-    public void IncompleteRollbackRetainsBackupsAndRestoresUnlockedFiles()
-    {
-        string root = TestFolder();
-        string target = Directory.CreateDirectory(Path.Combine(root, "target")).FullName;
-        string stage = Directory.CreateDirectory(Path.Combine(root, "stage")).FullName;
-        string backup = Path.Combine(root, "backup");
-        foreach (var file in new[] { "a.dll", "b.dll" })
-        {
-            File.WriteAllText(Path.Combine(target, file), "old");
-            File.WriteAllText(Path.Combine(stage, file), "new");
-        }
-        string locked = Path.GetFileName(Directory.EnumerateFiles(stage).Last());
-        FileStream? handle = null;
         try
         {
-            var error = Assert.Throws<PortableUpdate.RollbackFailure>(() => PortableUpdate.Apply(stage, target, backup, () =>
-            {
-                handle = File.Open(Path.Combine(target, locked), FileMode.Open, FileAccess.Read, FileShare.None);
-                return false;
-            }));
-            Assert.Equal(backup, error.Backup);
+            await Assert.ThrowsAsync<CryptographicException>(() =>
+                new Releases(client).StageAsync(release, folder, new Progress<int>(), default));
+            string mirror = Release.Mirror + release.InstallerName;
+            var expected = new List<string> { mirror + ".sig", mirror };
+            if (mirrorFails) expected.AddRange([release.Download + ".sig", release.Download]);
+            Assert.Equal(expected, urls);
+            Assert.False(File.Exists(Path.Combine(folder, release.InstallerName)));
+            Assert.Empty(Directory.EnumerateFiles(folder, "*.exe"));
         }
-        finally { handle?.Dispose(); }
-        Assert.Equal("old", File.ReadAllText(Path.Combine(backup, locked)));
-        Assert.Equal("old", File.ReadAllText(Path.Combine(target, locked == "a.dll" ? "b.dll" : "a.dll")));
+        finally { Releases.Discard(folder); }
     }
 
     [Fact]
@@ -134,48 +112,106 @@ public sealed class UpdateTests
     }
 
     private static string TestFolder() =>
-        Directory.CreateDirectory(Path.Combine(AppContext.BaseDirectory,"test-data",Guid.NewGuid().ToString("N"))).FullName;
+        Path.Combine(Path.GetTempPath(), "hooto-update-" + Guid.NewGuid().ToString("N"));
 
     [Fact]
-    public void RejectsBadSignaturesBeforeExtractingAndChecksTheBinaryVersion()
+    public void RejectsBadSignaturesBeforeApplyingInstaller()
     {
-        using var stream = new MemoryStream();
-        using (var archive = new ZipArchive(stream, ZipArchiveMode.Create, true))
-        {
-            archive.CreateEntry("hooto/hooto.exe");
-            archive.CreateEntryFromFile(typeof(Release).Assembly.Location, "hooto/hooto.dll");
-        }
-        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-        var hash = SHA256.HashData(stream.ToArray());
-        var release = new Release(Release.Current, "", Convert.ToHexString(hash));
         string folder = TestFolder();
-        Assert.Throws<CryptographicException>(() => Releases.VerifyAndExtract(stream, release, key, new byte[64], folder, default));
-        Assert.Empty(Directory.EnumerateFiles(folder));
-        var signature = key.SignHash(hash);
-        Assert.Throws<InvalidDataException>(() => Releases.VerifyAndExtract(stream, release with { Version = new Version(0,0,0) },
-            key, signature, TestFolder(), default));
-        Assert.Equal(Path.Combine(folder,"hooto"), Releases.VerifyAndExtract(stream, release, key, signature, folder, default));
+        try
+        {
+            Directory.CreateDirectory(folder);
+            string installerPath = Path.Combine(folder, "setup.exe");
+            byte[] bytes = [10, 20, 30, 40, 50];
+            File.WriteAllBytes(installerPath, bytes);
+            byte[] hash = SHA256.HashData(bytes);
+            string digest = Convert.ToHexString(hash);
+            using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+            byte[] signature = key.SignHash(hash);
+            var release = new Release(Release.Current, "", digest);
+
+            Assert.Throws<CryptographicException>(() =>
+                Releases.VerifyInstaller(installerPath, release, key, new byte[64], default));
+            Assert.Throws<CryptographicException>(() =>
+                Releases.VerifyInstaller(installerPath, release with { Digest = new string('0', 64) },
+                    key, signature, default));
+            Assert.Throws<OperationCanceledException>(() =>
+                Releases.VerifyInstaller(installerPath, release, key, signature, new CancellationToken(true)));
+
+            Releases.VerifyInstaller(installerPath, release, key, signature, default);
+            Assert.True(File.Exists(installerPath));
+        }
+        finally
+        {
+            if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
+        }
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void InstallsInTheRunningFolderAndRestoresItWhenRestartFails(bool starts)
+    [Fact]
+    public async Task StageAsyncStopsOnBadSignatureWithoutFallingBackOrLeavingInstaller()
     {
-        string root = TestFolder();
-        string target = Directory.CreateDirectory(Path.Combine(root, "测试 便携版")).FullName;
-        string stage = Directory.CreateDirectory(Path.Combine(root, "stage")).FullName;
-        string exe = Path.Combine(target, "hooto.exe");
-        string personal = Path.Combine(target, "personal.txt");
-        File.WriteAllText(exe, "old");
-        File.WriteAllText(personal, "mine");
-        File.WriteAllText(Path.Combine(stage, "hooto.exe"), "new");
-        File.WriteAllText(Path.Combine(stage, "new.dll"), "new");
-        void Install() => PortableUpdate.Apply(stage, target, Path.Combine(root,"backup"), () => starts);
-        if (starts) Install();
-        else Assert.Throws<IOException>(Install);
-        Assert.Equal(starts ? "new" : "old", File.ReadAllText(exe));
-        Assert.Equal(starts, File.Exists(Path.Combine(target, "new.dll")));
-        Assert.Equal("mine", File.ReadAllText(personal));
+        byte[] bytes = [7, 8, 9, 10];
+        var version = new Version(Release.Current.Major, Release.Current.Minor, Release.Current.Build + 1);
+        var release = new Release(version, "", Convert.ToHexString(SHA256.HashData(bytes)));
+        var urls = new List<string>();
+        using var client = new HttpClient(new Source(request =>
+        {
+            string url = request.RequestUri!.AbsoluteUri;
+            urls.Add(url);
+            return new HttpResponseMessage(HttpStatusCode.OK)
+                { Content = new ByteArrayContent(url.EndsWith(".sig") ? new byte[64] : bytes) };
+        }));
+        string folder = TestFolder();
+        try
+        {
+            await Assert.ThrowsAsync<CryptographicException>(() =>
+                new Releases(client).StageAsync(release, folder, new Progress<int>(), default));
+            string mirror = Release.Mirror + release.InstallerName;
+            Assert.Equal(new[] { mirror + ".sig", mirror }, urls);
+            Assert.False(File.Exists(Path.Combine(folder, release.InstallerName)));
+        }
+        finally
+        {
+            if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void DiscardOnlyRemovesHootoUpdateTempFolders()
+    {
+        string stage = TestFolder();
+        Directory.CreateDirectory(stage);
+        File.WriteAllText(Path.Combine(stage, "partial.tmp"), "partial");
+        string other = Directory.CreateTempSubdirectory("hooto-keep-").FullName;
+        try
+        {
+            Releases.Discard(other);
+            Assert.True(Directory.Exists(other));
+            Releases.Discard(stage);
+            Assert.False(Directory.Exists(stage));
+        }
+        finally
+        {
+            if (Directory.Exists(stage)) Directory.Delete(stage, recursive: true);
+            if (Directory.Exists(other)) Directory.Delete(other, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void CanAutoRestartRequiresAutoUpdateAtRestAndFiveSecondsIdle()
+    {
+        Assert.False(ManagedUpdate.CanAutoRestart(false, true, false, TimeSpan.FromSeconds(10)));
+        Assert.False(ManagedUpdate.CanAutoRestart(true, false, false, TimeSpan.FromSeconds(10)));
+        Assert.False(ManagedUpdate.CanAutoRestart(true, true, true, TimeSpan.FromSeconds(10)));
+        Assert.False(ManagedUpdate.CanAutoRestart(true, true, false, TimeSpan.FromSeconds(4.9)));
+        Assert.True(ManagedUpdate.CanAutoRestart(true, true, false, TimeSpan.FromSeconds(5)));
+        Assert.True(ManagedUpdate.CanAutoRestart(true, true, false, TimeSpan.FromSeconds(30)));
+    }
+
+    [Fact]
+    public void IsManagedInstallIsFalseInTestHostAndSignalNameIsScoped()
+    {
+        Assert.False(ManagedUpdate.IsManagedInstall);
+        Assert.Equal(@"Local\hooto-update-abc", ManagedUpdate.SignalName("abc"));
     }
 }

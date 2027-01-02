@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFramework>net10.0-windows</TargetFramework>
-    <Version>0.1.94</Version>
+    <Version>0.1.95</Version>
     <SatelliteResourceLanguages>zh-Hans;en</SatelliteResourceLanguages>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <Product>hooto</Product>
@@ -23,12 +23,28 @@
     <InternalsVisibleTo Include="hooto.Tests" />
     <InternalsVisibleTo Include="LiveCheck" />
     <EmbeddedResource Include="Tray/hooto.ico" LogicalName="Hooto.Tray.hooto.ico" />
-    <EmbeddedResource Include="Glow/Entrance.frag" LogicalName="Hooto.Lighting.Entrance.frag" />
-    <PackageReference Include="TerraFX.Interop.Windows" Version="10.0.26100.6" />
-    <PackageReference Include="Avalonia.Angle.Windows.Natives" Version="2.1.27548.20260419" />
+    <EmbeddedResource Include="Glow/EntranceVS.cso" LogicalName="Hooto.Lighting.EntranceVS.cso" />
+    <EmbeddedResource Include="Glow/EntrancePS.cso" LogicalName="Hooto.Lighting.EntrancePS.cso" />
     <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.32.0" />
     <PackageReference Include="NAudio.Wasapi" Version="2.2.1" />
     <None Update="Audio/Models/*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Update="Tray/Sounds/*.wav" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Update="Runtime/VC/*.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"
+          TargetPath="%(Filename)%(Extension)" />
   </ItemGroup>
+  <Target Name="ExcludeLinkLibrariesFromPublish" AfterTargets="ResolvePackageAssets;ResolveLockFileCopyLocalFiles"
+          BeforeTargets="GenerateDependencyFile;ComputeFilesToPublish;ComputeResolvedFilesToPublishList">
+    <ItemGroup>
+      <NativeCopyLocalItems Remove="@(NativeCopyLocalItems)" Condition="'%(Extension)' == '.lib'" />
+      <RuntimeTargetsCopyLocalItems Remove="@(RuntimeTargetsCopyLocalItems)" Condition="'%(Extension)' == '.lib'" />
+      <_ResolvedCopyLocalBuildAssets Remove="@(_ResolvedCopyLocalBuildAssets)" Condition="'%(Extension)' == '.lib'" />
+      <ReferenceCopyLocalPaths Remove="@(ReferenceCopyLocalPaths)" Condition="'%(Extension)' == '.lib'" />
+    </ItemGroup>
+  </Target>
+  <Target Name="ExcludeUnneededRuntimeFilesFromPublish" AfterTargets="ComputeResolvedFilesToPublishList">
+    <ItemGroup>
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="'%(FileName)' == 'mscordbi' or '%(FileName)' == 'mscorrc' or '%(FileName)' == 'clretwrc' or '%(FileName)' == 'createdump' or '%(FileName)' == 'Microsoft.DiaSymReader.Native.amd64' or '%(FileName)' == 'System.Windows.Forms.Design' or '%(FileName)' == 'System.Windows.Forms.Design.Editors' or '%(FileName)' == 'System.Design' or '%(FileName)' == 'System.Drawing.Design' or '%(FileName)' == 'Microsoft.VisualBasic' or '%(FileName)' == 'Microsoft.VisualBasic.Core' or '%(FileName)' == 'Microsoft.VisualBasic.Forms' or '%(FileName)' == 'System.DirectoryServices' or '%(FileName)' == 'System.CodeDom' or '%(FileName)' == 'System.Threading.Tasks.Dataflow' or '%(FileName)' == 'System.Formats.Tar' or '%(FileName)' == 'System.Net.ServerSentEvents' or '%(FileName)' == 'Microsoft.CSharp' or '%(FileName)' == 'System.Diagnostics.PerformanceCounter' or '%(FileName)' == 'System.IO.Packaging' or '%(FileName)' == 'System.Resources.Extensions' or $([System.String]::Copy('%(FileName)').StartsWith('mscordaccore'))" />
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="'%(RelativePath)' == 'zh-Hans\System.Windows.Forms.Design.resources.dll' or '%(RelativePath)' == 'zh-Hans\Microsoft.VisualBasic.Forms.resources.dll'" />
+    </ItemGroup>
+  </Target>
 </Project>

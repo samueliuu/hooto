@@ -1,8 +1,5 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
-using TerraFX.Interop.DirectX;
-using TerraFX.Interop.Windows;
-using static TerraFX.Interop.DirectX.DirectX;
 using System.Drawing;
 using Rectangle = System.Drawing.Rectangle;
 
@@ -32,27 +29,27 @@ sealed unsafe class Glow : IDisposable
     IDXGISwapChain1* swap;
     int width, height;
     T* Own<T>(T* p) where T : unmanaged { owned.Add((nint)p); return p; }
-    static void Check(HRESULT result) { Marshal.ThrowExceptionForHR(result.Value); }
+    static void Check(int hr) { Marshal.ThrowExceptionForHR(hr); }
     public void Start(nint hwnd, int w, int h)
     {
         width = (w + 4) / 5; height = (h + 4) / 5;
         ID3D11Device* dev; ID3D11DeviceContext* context;
-        Check(D3D11CreateDevice(null, D3D_DRIVER_TYPE.D3D_DRIVER_TYPE_HARDWARE, default, 32, null, 0, 7, &dev, null, &context));
+        Check(DxApi.D3D11CreateDevice(0, Dx.D3D_DRIVER_TYPE_HARDWARE, 0, Dx.D3D11_CREATE_DEVICE_BGRA_SUPPORT, null, 0, Dx.D3D11_SDK_VERSION, &dev, null, &context));
         Own(dev); ctx = Own(context);
         IDXGIDevice* dx; Guid id = typeof(IDXGIDevice).GUID;
         Check(dev->QueryInterface(&id, (void**)&dx)); Own(dx);
         IDXGIFactory2* factory; id = typeof(IDXGIFactory2).GUID;
-        Check(CreateDXGIFactory2(0, &id, (void**)&factory)); Own(factory);
+        Check(DxApi.CreateDXGIFactory2(0, &id, (void**)&factory)); Own(factory);
         DXGI_SWAP_CHAIN_DESC1 desc = new()
         {
             Width = (uint)width,
             Height = (uint)height,
-            Format = DXGI_FORMAT.DXGI_FORMAT_B8G8R8A8_UNORM,
+            Format = Dx.DXGI_FORMAT_B8G8R8A8_UNORM,
             SampleDesc = new() { Count = 1 },
-            BufferUsage = 32,
+            BufferUsage = Dx.DXGI_USAGE_RENDER_TARGET_OUTPUT,
             BufferCount = 2,
-            SwapEffect = DXGI_SWAP_EFFECT.DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
-            AlphaMode = DXGI_ALPHA_MODE.DXGI_ALPHA_MODE_PREMULTIPLIED
+            SwapEffect = Dx.DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
+            AlphaMode = Dx.DXGI_ALPHA_MODE_PREMULTIPLIED
         };
         IDXGISwapChain1* chain;
         Check(factory->CreateSwapChainForComposition((IUnknown*)dev, &desc, null, &chain)); swap = Own(chain);
@@ -67,21 +64,21 @@ sealed unsafe class Glow : IDisposable
             ArraySize = 1,
             Format = desc.Format,
             SampleDesc = desc.SampleDesc,
-            BindFlags = 40
+            BindFlags = Dx.D3D11_BIND_RENDER_TARGET | Dx.D3D11_BIND_SHADER_RESOURCE
         };
         ID3D11Texture2D* tex;
         Check(dev->CreateTexture2D(&td, null, &tex)); source = Own(tex);
-        frame.Begin(dev, tex, width, height, w, h, GlowFrame.DefaultShaderSource());
+        frame.Begin(dev, tex, width, height, w, h);
         IDCompositionDevice* composition; id = typeof(IDCompositionDevice).GUID;
-        Check(DCompositionCreateDevice(dx, &id, (void**)&composition)); Own(composition);
+        Check(DxApi.DCompositionCreateDevice(dx, &id, (void**)&composition)); Own(composition);
         IDCompositionTarget* window;
-        Check(composition->CreateTargetForHwnd((HWND)hwnd, true, &window)); Own(window);
+        Check(composition->CreateTargetForHwnd(hwnd, 1, &window)); Own(window);
         IDCompositionVisual* visual;
         Check(composition->CreateVisual(&visual)); Own(visual);
         Check(visual->SetContent((IUnknown*)swap));
-        Check(visual->SetBitmapInterpolationMode(DCOMPOSITION_BITMAP_INTERPOLATION_MODE.DCOMPOSITION_BITMAP_INTERPOLATION_MODE_LINEAR));
+        Check(visual->SetBitmapInterpolationMode(Dx.DCOMPOSITION_BITMAP_INTERPOLATION_MODE_LINEAR));
         float* matrix = stackalloc float[6] { (float)w / width, 0, 0, (float)h / height, 0, 0 };
-        Check(visual->SetTransform((D2D_MATRIX_3X2_F*)matrix));
+        Check(visual->SetTransform(matrix));
         Check(window->SetRoot(visual)); Check(composition->Commit());
     }
     public void Draw(GlowMotion motion)
@@ -183,3 +180,4 @@ sealed unsafe class Pace : IDisposable
     }
     public void Dispose() { CloseHandle(handle); CloseHandle(wake); }
 }
+

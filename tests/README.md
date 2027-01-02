@@ -25,9 +25,9 @@
 | 键盘或鼠标手势 | [DesktopTests](./hooto.Tests/DesktopTests.cs) 核对右 Ctrl 短脉冲与轻按边界。[MouseControlTests](./hooto.Tests/MouseControlTests.cs) 核对键鼠重叠按住时的最后一次松手 | G6 映射右 Ctrl 走键盘路径。原生鼠标绑定需另试选定键的拦截、滚动和解绑恢复 |
 | 调整控制器和输入法的交接 | [DesktopWiringTests](./hooto.Tests/DesktopWiringTests.cs)、[ControllerTests](./hooto.Tests/ControllerTests.cs) 与 [InputDriverTests](./hooto.Tests/InputDriverTests.cs) | 分清命令返回、开录就绪和本轮结束。故障后重开时核对旧轮释放和错误记录 |
 
-## 检查便携版更新
+## 检查安装包自动更新
 
-[UpdateTests](./hooto.Tests/UpdateTests.cs)覆盖版本判断、下载源切换、签名校验、文件替换和回滚。在 Windows 上另运行 `dotnet run --project tests/UpdateCheck/UpdateCheck.csproj -c Release`，用隔离的测试进程验证成功重启、启动失败恢复和交接时恢复听写三种情况。测试使用自己的目录，不启动日常使用的 hooto，也不需要麦克风或输入法。
+[UpdateTests](./hooto.Tests/UpdateTests.cs)覆盖版本判断、下载源切换、安装包 ECDSA 与 SHA-256 签名校验、空闲判定和回滚逻辑。在 Windows 上另运行 `dotnet run --project tests/UpdateCheck/UpdateCheck.csproj -c Release`，用隔离的测试进程验证升级成功确认、安装或启动失败自动恢复旧版和交接时恢复听写取消升级。测试使用自己的临时目录和环境变量，不触碰真实安装目录、`AppData\Local\hooto` 或真实注册表，也不需要麦克风或输入法。
 
 ## 按问题选择实机检查
 

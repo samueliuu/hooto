@@ -1,174 +1,113 @@
 using System.Runtime.InteropServices;
-using System.Text;
-using TerraFX.Interop.DirectX;
 
 namespace Hooto.Lighting;
 
 sealed unsafe class GlowFrame : IDisposable
 {
-    const string Lib = "av_libglesv2.dll";
-    const int BufferEnd = 0x3038;
-    nint device, display, surface, context;
-    uint program;
-    int surfaceWidth, surfaceHeight;
+    ID3D11DeviceContext* ctx;
+    void* vs, ps, cbuf, rtv, rsState;
+    int width, height;
     double sweepRadius;
-    static void Require(bool ok, string stage)
+
+    float haloRadius = 19.8f, coreBlur = 2.0f, coreRadius = 4.2f;
+    readonly float[] haloTint = new float[4], coreTint = new float[4], nearC = new float[4], midC = new float[4], farC = new float[4];
+
+    static byte[] Resource(string name)
     {
-        if (!ok) throw new Exception($"{stage}: EGL {EGL_GetError():x}, GL {glGetError():x}");
+        using var stream = typeof(GlowFrame).Assembly.GetManifestResourceStream("Hooto.Lighting." + name)
+            ?? throw new InvalidDataException("Missing entrance shader " + name);
+        using var buffer = new MemoryStream();
+        stream.CopyTo(buffer);
+        return buffer.ToArray();
     }
-    uint Compile(uint kind, byte[] bytes)
+
+    public void Begin(ID3D11Device* d, ID3D11Texture2D* image, int w, int h, int screenW, int screenH)
     {
-        var shader = glCreateShader(kind);
-        int n = bytes.Length;
-        fixed (byte* data = bytes) { byte* ptr = data; glShaderSource(shader, 1, &ptr, &n); }
-        glCompileShader(shader);
-        int state; glGetShaderiv(shader, 0x8b81, &state);
-        if (state == 0)
-        {
-            byte* msg = stackalloc byte[4096]; glGetShaderInfoLog(shader, 4096, null, msg);
-            throw new Exception(Marshal.PtrToStringUTF8((nint)msg));
-        }
-        return shader;
-    }
-    public static string DefaultShaderSource()
-    {
-        using var stream = typeof(GlowFrame).Assembly.GetManifestResourceStream("Hooto.Lighting.Entrance.frag")
-            ?? throw new InvalidDataException("Missing entrance shader");
-        using var reader = new StreamReader(stream);
-        return reader.ReadToEnd();
-    }
-    public void Begin(ID3D11Device* d, ID3D11Texture2D* image, int w, int h, int screenW, int screenH, string source)
-    {
-        var bytes = Encoding.UTF8.GetBytes(source);
-        surfaceWidth = w;
-        surfaceHeight = h;
+        width = w; height = h;
         sweepRadius = GlowMotion.Radius(screenW, screenH);
-        device = EGL_CreateDeviceANGLE(0x33A1, (nint)d, 0); Require(device != 0, "device");
-        display = EGL_GetPlatformDisplayEXT(0x313F, device, null); Require(display != 0, "display");
-        Require(EGL_Initialize(display, null, null) != 0, "initialize");
-        int* req = stackalloc int[] { 0x3033, 1, 0x3040, 4, 0x3024, 8, 0x3023, 8, 0x3022, 8, 0x3021, 8, 0x3031, 0, BufferEnd };
-        nint config; int count;
-        Require(EGL_ChooseConfig(display, req, &config, 1, &count) != 0 && count > 0, "choose config");
-        int* attr = stackalloc int[] { 0x3098, 2, BufferEnd };
-        context = EGL_CreateContext(display, config, 0, attr); Require(context != 0, "create context");
-        int* pb = stackalloc int[] { 0x3057, w, 0x3056, h, BufferEnd };
-        surface = EGL_CreatePbufferFromClientBuffer(display, 0x33A3, (nint)image, config, pb); Require(surface != 0, "pbuffer");
-        Require(EGL_MakeCurrent(display, surface, surface, context) != 0, "make current");
-        uint vs = Compile(0x8b31, Encoding.ASCII.GetBytes("attribute vec2 point; void main(){gl_Position=vec4(point,0.,1.);}"));
-        uint fs = Compile(0x8b30, bytes);
-        program = glCreateProgram();
-        glAttachShader(program, vs); glAttachShader(program, fs);
-        glBindAttribLocation(program, 0, "point"); glLinkProgram(program);
-        int ok; glGetProgramiv(program, 0x8b82, &ok); Require(ok != 0, "link");
-        glDeleteShader(vs); glDeleteShader(fs); glUseProgram(program);
-        uint mesh; glGenBuffers(1, &mesh); glBindBuffer(0x8892, mesh);
-        float* points = stackalloc float[] { -1, -1, 3, -1, -1, 3 };
-        glBufferData(0x8892, 24, (nint)points, 0x88e4);
-        glVertexAttribPointer(0, 2, 0x1406, 0, 0, (nint)0); glEnableVertexAttribArray(0);
-        glViewport(0, 0, w, h);
-        int Uniform(string name)
-        {
-            int slot = glGetUniformLocation(program, "u" + name);
-            if (slot < 0) throw new Exception("Missing " + name);
-            return slot;
-        }
-        glUniform2f(Uniform("Viewport"), w, h);
-        glUniform1f(Uniform("HaloFade"), 1); glUniform1f(Uniform("CoreFade"), 1);
-        glUniform1f(Uniform("HaloBlur"), 0);
-        settleSlot = Uniform("Settle");
-        haloWidthSlot = Uniform("HaloWidth");
-        coreWidthSlot = Uniform("CoreWidth");
-        topDepthSlot = Uniform("TopDepth");
-        haloFlowSlot = Uniform("HaloFlow"); coreFlowSlot = Uniform("CoreFlow");
-        waveOriginSlot = Uniform("WaveOrigin"); waveShapeSlot = Uniform("WaveShape"); waveAxisSlot = Uniform("WaveAxis");
-        edgeBoostSlot = Uniform("EdgeBoost"); veilSlot = Uniform("Veil");
-        Require(glGetError() == 0, "setup parameters");
+        ID3D11DeviceContext* ctxLocal = null;
+        d->GetImmediateContext(&ctxLocal);
+        ctx = ctxLocal;
+
+        var vsBytes = Resource("EntranceVS.cso");
+        var psBytes = Resource("EntrancePS.cso");
+        void* vsLocal = null;
+        fixed (byte* p = vsBytes) Check(d->CreateVertexShader(p, (nuint)vsBytes.Length, null, &vsLocal));
+        vs = vsLocal;
+        void* psLocal = null;
+        fixed (byte* p = psBytes) Check(d->CreatePixelShader(p, (nuint)psBytes.Length, null, &psLocal));
+        ps = psLocal;
+
+        var bd = new D3D11_BUFFER_DESC { ByteWidth = 13 * 16, Usage = Dx.D3D11_USAGE_DYNAMIC, BindFlags = Dx.D3D11_BIND_CONSTANT_BUFFER, CPUAccessFlags = Dx.D3D11_CPU_ACCESS_WRITE };
+        void* cbLocal = null; Check(d->CreateBuffer(&bd, null, &cbLocal)); cbuf = cbLocal;
+        void* rtvLocal = null; Check(d->CreateRenderTargetView(image, null, &rtvLocal)); rtv = rtvLocal;
+        var rd = new D3D11_RASTERIZER_DESC { FillMode = Dx.D3D11_FILL_MODE_SOLID, CullMode = Dx.D3D11_CULL_NONE, DepthClipEnable = 1 };
+        void* rsLocal = null; Check(d->CreateRasterizerState(&rd, &rsLocal)); rsState = rsLocal;
     }
+
     public void ApplyTint(int rgb)
     {
         const float unit = .1f;
-        int Uniform(string key) => glGetUniformLocation(program, "u" + key);
-        glUniform1f(Uniform("HaloRadius"), 198 * unit);
-        glUniform1f(Uniform("CoreBlur"), 20 * unit);
-        glUniform1f(Uniform("CoreRadius"), 42 * unit);
-        foreach (string name in new[] { "HaloTint", "CoreTint" })
-            glUniform4f(Uniform(name), (rgb >> 16) / 255f, ((rgb >> 8) & 255) / 255f, (rgb & 255) / 255f, 1f);
+        haloRadius = 198 * unit; coreBlur = 20 * unit; coreRadius = 42 * unit;
+        float r = (rgb >> 16) / 255f, g = ((rgb >> 8) & 255) / 255f, b = (rgb & 255) / 255f;
+        haloTint[0] = r; haloTint[1] = g; haloTint[2] = b; haloTint[3] = 1f;
+        coreTint[0] = r; coreTint[1] = g; coreTint[2] = b; coreTint[3] = 1f;
         int Lighten(int color, int amount) => ((color >> 16 & 255) + ((255 - (color >> 16 & 255)) * amount / 100)) << 16
             | ((color >> 8 & 255) + ((255 - (color >> 8 & 255)) * amount / 100)) << 8
             | ((color & 255) + ((255 - (color & 255)) * amount / 100));
-        int near = rgb;
-        int mid = Lighten(rgb, 20);
-        int far = Lighten(rgb, 40);
-        glUniform4f(Uniform("WaveNear"), (near >> 16) / 255f, ((near >> 8) & 255) / 255f, (near & 255) / 255f, 1f);
-        glUniform4f(Uniform("WaveMid"), (mid >> 16) / 255f, ((mid >> 8) & 255) / 255f, (mid & 255) / 255f, 1f);
-        glUniform4f(Uniform("WaveFar"), (far >> 16) / 255f, ((far >> 8) & 255) / 255f, (far & 255) / 255f, 1f);
+        void Fill(float[] dst, int c) { dst[0] = (c >> 16) / 255f; dst[1] = ((c >> 8) & 255) / 255f; dst[2] = (c & 255) / 255f; dst[3] = 1f; }
+        Fill(nearC, rgb); Fill(midC, Lighten(rgb, 20)); Fill(farC, Lighten(rgb, 40));
     }
-    int settleSlot, haloFlowSlot, coreFlowSlot, waveOriginSlot, waveShapeSlot, waveAxisSlot, edgeBoostSlot, veilSlot;
-    int haloWidthSlot, coreWidthSlot, topDepthSlot;
+
     public void Render(GlowMotion motion)
     {
-        glUniform1f(haloWidthSlot, motion.HaloWidth);
-        glUniform1f(coreWidthSlot, motion.CoreWidth);
-        glUniform1f(topDepthSlot, motion.TopDepth);
+        float haloWidth = motion.HaloWidth, coreWidth = motion.CoreWidth, topDepth = motion.TopDepth;
         double travel = motion.Travel;
-        glUniform1f(haloFlowSlot, (float)(travel * 60 % surfaceHeight));
-        glUniform1f(coreFlowSlot, (float)((surfaceHeight - travel * 80 % surfaceHeight) % surfaceHeight));
-        glUniform4f(waveOriginSlot, .5f * surfaceWidth, 1.04f * surfaceHeight, motion.Front(sweepRadius), motion.WaveAlpha);
-        glUniform4f(waveShapeSlot, 6.8f, 24, 2.8f, (float)Math.Min(motion.Seconds, 1.15));
-        glUniform4f(waveAxisSlot, .72f, 28, 5, motion.Entry < 1 ? 1 : 0);
-        glUniform1f(edgeBoostSlot, motion.Boost);
-        glUniform1f(veilSlot, 0f); // Keep the desktop undimmed beneath the entrance wave.
-        glUniform4f(settleSlot, motion.Gather, motion.Narrow, motion.Lamp, 1);
-        glDrawArrays(4, 0, 3);
-        glFlush();
-        Require(glGetError() == 0, "draw");
+        float hFlow = (float)(travel * 60 % height);
+        float cFlow = (float)((height - travel * 80 % height) % height);
+
+        Span<float> c = stackalloc float[52];
+        c[0] = width; c[1] = height; c[2] = haloWidth; c[3] = 0;
+        c[4] = haloRadius; c[5] = 1; c[6] = hFlow; c[7] = coreWidth;
+        c[8] = coreBlur; c[9] = coreRadius; c[10] = 1; c[11] = cFlow;
+        for (int i = 0; i < 4; i++) {
+            c[12 + i] = haloTint[i]; c[16 + i] = coreTint[i];
+            c[28 + i] = nearC[i]; c[32 + i] = midC[i]; c[36 + i] = farC[i];
+        }
+        c[20] = .5f * width; c[21] = 1.04f * height; c[22] = motion.Front(sweepRadius); c[23] = motion.WaveAlpha;
+        c[24] = 6.8f; c[25] = 24; c[26] = 2.8f; c[27] = (float)Math.Min(motion.Seconds, 1.15);
+        c[40] = .72f; c[41] = 28; c[42] = 5; c[43] = motion.Entry < 1 ? 1 : 0;
+        c[44] = motion.Boost; c[45] = 0f; c[46] = topDepth; c[47] = 0;
+        c[48] = motion.Gather; c[49] = motion.Narrow; c[50] = motion.Lamp; c[51] = 1;
+
+        ctx->OMSetRenderTargets(rtv);
+        var vp = new D3D11_VIEWPORT { Width = width, Height = height, MaxDepth = 1 };
+        ctx->RSSetViewports(&vp);
+        ctx->RSSetState(rsState);
+        D3D11_MAPPED_SUBRESOURCE map;
+        Check(ctx->Map(cbuf, 0, Dx.D3D11_MAP_WRITE_DISCARD, 0, &map));
+        fixed (float* cp = c) Buffer.MemoryCopy(cp, map.pData, 208, 208);
+        ctx->Unmap(cbuf, 0);
+        void* cbp = cbuf;
+        ctx->VSSetConstantBuffers(0, 1, &cbp);
+        ctx->PSSetConstantBuffers(0, 1, &cbp);
+        ctx->VSSetShader(vs);
+        ctx->PSSetShader(ps);
+        ctx->IASetInputLayout(null);
+        ctx->IASetPrimitiveTopology(Dx.D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        ctx->Draw(3, 0);
+        ctx->OMSetRenderTargetsNone();
     }
+
     public void Dispose()
     {
-        if (display != 0)
-        {
-            EGL_MakeCurrent(display, 0, 0, 0);
-            if (surface != 0) EGL_DestroySurface(display, surface);
-            if (context != 0) EGL_DestroyContext(display, context);
-            EGL_Terminate(display);
-        }
-        if (device != 0) EGL_ReleaseDeviceANGLE(device);
+        if (ctx != null) { ctx->OMSetRenderTargetsNone(); ctx->ClearState(); }
+        foreach (var p in new[] { vs, ps, cbuf, rtv, rsState }) if (p != null) ReleaseObj(p);
+        vs = ps = cbuf = rtv = rsState = null;
+        if (ctx != null) { ctx->Release(); ctx = null; }
     }
-    [DllImport(Lib, ExactSpelling = true)] static extern nint EGL_CreateDeviceANGLE(int type, nint dev, nint attrs);
-    [DllImport(Lib, ExactSpelling = true)] static extern nint EGL_GetPlatformDisplayEXT(int platform, nint native, int* attrs);
-    [DllImport(Lib, ExactSpelling = true)] static extern int EGL_Initialize(nint display, int* major, int* minor);
-    [DllImport(Lib, ExactSpelling = true)] static extern int EGL_ChooseConfig(nint display, int* attrs, nint* config, int limit, int* count);
-    [DllImport(Lib, ExactSpelling = true)] static extern nint EGL_CreateContext(nint d, nint cfg, nint share, int* attrs);
-    [DllImport(Lib, ExactSpelling = true)] static extern nint EGL_CreatePbufferFromClientBuffer(nint d, int type, nint tex, nint cfg, int* attrs);
-    [DllImport(Lib, ExactSpelling = true)] static extern int EGL_MakeCurrent(nint d, nint draw, nint read, nint ctx);
-    [DllImport(Lib, ExactSpelling = true)] static extern int EGL_GetError();
-    [DllImport(Lib, ExactSpelling = true)] static extern int EGL_ReleaseDeviceANGLE(nint device);
-    [DllImport(Lib, ExactSpelling = true)] static extern int EGL_Terminate(nint display);
-    [DllImport(Lib, ExactSpelling = true)] static extern int EGL_DestroyContext(nint d, nint c);
-    [DllImport(Lib, ExactSpelling = true)] static extern int EGL_DestroySurface(nint d, nint s);
-    [DllImport(Lib, ExactSpelling = true)] static extern uint glCreateShader(uint type);
-    [DllImport(Lib, ExactSpelling = true)] static extern void glShaderSource(uint shader, int count, byte** data, int* sizes);
-    [DllImport(Lib, ExactSpelling = true)] static extern void glCompileShader(uint shader);
-    [DllImport(Lib, ExactSpelling = true)] static extern void glGetShaderiv(uint shader, uint name, int* v);
-    [DllImport(Lib, ExactSpelling = true)] static extern void glGetShaderInfoLog(uint shader, int size, int* n, byte* p);
-    [DllImport(Lib, ExactSpelling = true)] static extern void glDeleteShader(uint shader);
-    [DllImport(Lib, ExactSpelling = true)] static extern uint glCreateProgram();
-    [DllImport(Lib, ExactSpelling = true)] static extern void glAttachShader(uint program, uint shader);
-    [DllImport(Lib, ExactSpelling = true)] static extern void glBindAttribLocation(uint p, uint location, string name);
-    [DllImport(Lib, ExactSpelling = true)] static extern void glLinkProgram(uint p);
-    [DllImport(Lib, ExactSpelling = true)] static extern void glUseProgram(uint p);
-    [DllImport(Lib, ExactSpelling = true)] static extern void glGetProgramiv(uint p, uint name, int* v);
-    [DllImport(Lib, ExactSpelling = true)] static extern void glGenBuffers(int n, uint* id);
-    [DllImport(Lib, ExactSpelling = true)] static extern void glBindBuffer(uint target, uint id);
-    [DllImport(Lib, ExactSpelling = true)] static extern void glBufferData(uint target, nint size, nint data, uint usage);
-    [DllImport(Lib, ExactSpelling = true)] static extern void glVertexAttribPointer(uint loc, int size, uint type, byte normal, int stride, nint addr);
-    [DllImport(Lib, ExactSpelling = true)] static extern void glEnableVertexAttribArray(uint location);
-    [DllImport(Lib, ExactSpelling = true)] static extern void glViewport(int x, int y, int w, int h);
-    [DllImport(Lib, ExactSpelling = true)] static extern int glGetUniformLocation(uint p, string name);
-    [DllImport(Lib, ExactSpelling = true)] static extern void glUniform1f(int i, float x);
-    [DllImport(Lib, ExactSpelling = true)] static extern void glUniform2f(int i, float x, float y);
-    [DllImport(Lib, ExactSpelling = true)] static extern void glUniform4f(int i, float x, float y, float z, float w);
-    [DllImport(Lib, ExactSpelling = true)] static extern void glDrawArrays(uint mode, int first, int count);
-    [DllImport(Lib, ExactSpelling = true)] static extern void glFlush();
-    [DllImport(Lib, ExactSpelling = true)] static extern uint glGetError();
+
+    static void Check(int hr) { if (hr < 0) Marshal.ThrowExceptionForHR(hr); }
+    static void ReleaseObj(void* p) { ((delegate* unmanaged[Stdcall]<void*, uint>)((nint*)((nint*)p)[0])[2])(p); }
 }
+

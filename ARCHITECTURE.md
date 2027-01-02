@@ -49,7 +49,7 @@ flowchart LR
 | [Audio/VoiceMonitor.cs](./src/hooto/Audio/VoiceMonitor.cs) · [SileroVad.cs](./src/hooto/Audio/SileroVad.cs) | 麦克风采集、Silero 推理、报告人声变化 | 人声判定 |
 | [Tray/TrayApp.cs](./src/hooto/Tray/TrayApp.cs) · [Face.cs](./src/hooto/Tray/Face.cs) · [TrayMenu.cs](./src/hooto/Tray/TrayMenu.cs) | 图标动画、鼠标、菜单和提示音 | 桌面交互见 D18 |
 | [Glow/GlowHost.cs](./src/hooto/Glow/GlowHost.cs) · [GlowMotion.cs](./src/hooto/Glow/GlowMotion.cs) | 独立渲染线程按托盘状态显示光效，只读取现有音频流的人声强度。两种样式共用听写时钟和音量平滑，切换样式或临时隐藏后沿用原进度。待机预热硬件层，关闭光效或完成顶部交接时释放全屏层 | [听写光效](./PRODUCT.md#听写光效) |
-| [WaveOutput.cs](./src/hooto/Glow/WaveOutput.cs) · [SoftwareWave.cs](./src/hooto/Glow/SoftwareWave.cs) · [Beacon.cs](./src/hooto/Glow/Beacon.cs) | 波浪优先用 D3D11 硬件渲染，目标 60 帧/秒。初始化或绘制失败时由 CPU 从当前帧接续波浪，目标 30 帧/秒，保留所选样式。顶部呼吸灯用 CPU 绘制局部区域，沿用该路径的帧率 | [光效测试](./tests/hooto.Tests/WaveOutputTests.cs) |
+| [WaveOutput.cs](./src/hooto/Glow/WaveOutput.cs) · [SoftwareWave.cs](./src/hooto/Glow/SoftwareWave.cs) · [Beacon.cs](./src/hooto/Glow/Beacon.cs) | 波浪优先用 D3D11 硬件渲染，目标 60 帧/秒。着色器源码 `Glow/Entrance.hlsl` 在开发时编译为 `vs_4_0`/`ps_4_0` 字节码嵌入程序，运行时只依赖系统 D3D11，不调用任何着色器编译器。初始化或绘制失败时由 CPU 从当前帧接续波浪，目标 30 帧/秒，保留所选样式。顶部呼吸灯用 CPU 绘制局部区域，沿用该路径的帧率 | [光效测试](./tests/hooto.Tests/WaveOutputTests.cs) |
 | [Settings/SettingsStore.cs](./src/hooto/Settings/SettingsStore.cs) | 设置读写与开机启动项 | 持久化 |
 | [自动化测试](./tests/hooto.Tests/) · [实机检查](./tests/README.md) | 用替身回放事件，按需接入真实设备与输入法 | 验证行为 |
 
@@ -211,20 +211,22 @@ flowchart LR
 
 ## 6. 启动、关闭与交付
 
-- **启动**。当前登录会话用命名互斥量保证一个实例。启动时先读取设置、建立托盘和控制循环，再按 D16 决定是否收音。手动开启时先让音频观测可用，再启动输入法。尚未成功开始的轮次也接受关闭。
-- **设置**。`%LOCALAPPDATA%\hooto\settings.json` 由一个写入者经临时文件原子替换。新配置不存在时可读取旧版 Sayso 设置。仅存语言、外观、两个快捷键、模式、通用 YOLO、右 Alt 接手、静音秒数、闲置分钟数、提示音和启动后自动收音。默认通用模式，自动收音和右 Alt 接手初始关闭。开机启动以当前用户 Run 项 `hooto` 为准，初装不写入，启用时直接指向带引号的安装路径。保留通用 YOLO 偏好，Hex 模式禁用该项。运行状态不写入配置。
+- **启动**。当前登录会话用命名互斥量保证一个实例（正式安装版为 `Local\hooto.instance`，开发/非托管路径为 `Local\hooto.dev`，两者互不顶掉）。启动时先读取设置、建立托盘和控制循环，再按 D16 决定是否收音。手动开启时先让音频观测可用，再启动输入法。尚未成功开始的轮次也接受关闭。
+- **设置**。`%LOCALAPPDATA%\hooto\settings.json` 由一个写入者经临时文件原子替换。开发构建或从非托管路径（非 `%LOCALAPPDATA%\Programs\hooto\current\`）直接运行时，配置写入 `%LOCALAPPDATA%\hooto-dev\`，且绝不读写真实 `HKCU\...\Run\hooto` 注册表项、不做后台自动更新，便于和用户安装版并存开发。仅存语言、外观、两个快捷键、模式、通用 YOLO、右 Alt 接手、静音秒数、闲置分钟数、提示音、自动更新和启动后自动收音等选项。默认通用模式，自动更新默认开启，自动收音和右 Alt 接手初始关闭。托管安装版首次启动默认开启开机启动（Run 项 `hooto` 指向 `"…\Programs\hooto\current\hooto.exe"`），并持久化已初始化标志，用户手动关闭后重启或升级都不会重新开启。保留通用 YOLO 偏好，Hex 模式禁用该项。运行状态不写入配置。
 - **计时**。[UsageTracker](./src/hooto/Tray/UsageTracker.cs)接收小脸状态和系统休眠、唤醒事件，向本地 `usage.json` 写入累计时长和当日活动区间。当前状态持续时间用于右键菜单，今日轨迹按区间的本地起止时间绘制。
 - **关闭与退出**。禁止开启新轮和新回车，取消未执行的动作。只结束已由本轮启动的听写，若开始请求仍在途，待确认归属后再结束。通用模式中，停录或取消动作成功后，若用户已确认关闭或要求重开，最多再观察旧轮 3 秒。由 Turn 保留同一截止时刻，重复操作不重置这 3 秒。若到期时正等待确认单击或双击，先判定这一组操作，再按最新意图关闭或进入新一轮的空闲检查，不补发旧轮按键，不将超时当作输入法空闲。动作未确认、失败、切换模式、退出和 Hex 仍沿用原故障判定。本轮结束后释放观察资源，保留托盘。退出另行停止消息订阅、信号源、模型与图标，最后释放互斥量。没有跨进程状态文件及托盘看门狗。
 - **慢识别**。正常停录命令已完成、输入法尚未结束时，首次收尾超时保留原观察，再等一个收尾周期。只在原观察确认结束后才按正常规则推进。超过两个周期按故障处理，放弃上一句尚未执行的回车。
 - **故障恢复**。已开录或正在续录、仍应继续时，Session 用原有计时器安排 2 秒后重试一次。声音开启时每次故障只提醒一次。先释放原轮次，故障清理尽力取消仍在录制的本轮。重试用新轮次重新准备麦克风，观察到原输入法空闲才开启，不重放旧命令。恢复失败保留感叹号，等待手动重试。首次开启失败维持原规则。已提交给 Hex 的动作按 D10 处理。
 - **异常诊断**。[FaultLog](./src/hooto/Runtime/FaultLog.cs) 在内存保留最近 12 条控制动作和状态变化。遇到异常、等待空闲后成功开录，或关闭或重开时未收到旧轮结束信号（EndUnconfirmed），写入 `%LOCALAPPDATA%\hooto\faults.log`，包含时间、版本、轮次、阶段、耗时和原因。通用模式的 `WindowVisible` 只表示录音窗仍可见。文件达到 64 KiB 后下次写入时轮换，保留一份旧日志。排除听写内容、原始音频、逐键历史、异常原文和凭据。
-- **分发**。使用 .NET 10 SDK、`net10.0-windows`、`WinExe`、`win-x64`，按微软的[自包含目录发布](https://learn.microsoft.com/en-us/dotnet/core/deploying/)打成一个 ZIP。解压后运行 hooto.exe，无需另装 .NET。随包交付原生 ONNX 库、模型、声音、图标和许可证。关闭裁剪和单文件解包。按 [README](./README.md#build) 用锁文件还原依赖。生产直接依赖选 [NAudio.Wasapi](https://www.nuget.org/packages/NAudio.Wasapi/2.2.1) 2.2.1 与 [Microsoft.ML.OnnxRuntime](https://www.nuget.org/packages/Microsoft.ML.OnnxRuntime) 1.32.0 CPU 版。开发测试使用 xUnit 和 [FakeTimeProvider](https://learn.microsoft.com/en-us/dotnet/core/extensions/timeprovider-testing)。
+- **分发**。使用 .NET 10 SDK、`net10.0-windows`、`WinExe`、`win-x64` 按微软的[自包含目录发布](https://learn.microsoft.com/en-us/dotnet/core/deploying/)生成自包含程序目录，再由 Inno Setup（脚本 [hooto.iss](./packaging/windows/hooto.iss)，工具由 [ensure-inno.ps1](./tools/ensure-inno.ps1) 固定版本并校验 SHA-256）打成唯一的单文件安装包 `hooto-setup-v<版本号>-win-x64.exe`。安装到用户目录 `%LOCALAPPDATA%\Programs\hooto\current`，`PrivilegesRequired=lowest` 无需管理员权限、无向导秒装、装完自动启动。安装包附带 `.NET` 运行时和 `src/hooto/Runtime/VC/` 内 4 个微软官方 VC++ Redist DLL（`msvcp140.dll`、`msvcp140_1.dll`、`vcruntime140.dll`、`vcruntime140_1.dll`，随程序目录优先加载），用户无需另装任何运行环境。听写光效采用纯 D3D11 + 预编译 SM4.0 着色器（`Glow/EntranceVS.cso`、`EntrancePS.cso`，由 `Glow/Bake-Shaders.ps1` 从 `Entrance.hlsl` 生成并嵌入程序集），不依赖 TerraFX、ANGLE 或运行时 `d3dcompiler_47.dll`。关闭 .NET 程序集裁剪和单文件打包（防止反射与版本读取失败），仅在项目文件中排除发布目录中的原生链接期 `.lib`、界面设计器、VB 兼容层、调试转储和未使用的运行时附带库（代价：用户机器崩溃时不生成 dump 文件）。按 [README](./README.md#build) 用锁文件还原依赖。生产直接依赖选 [NAudio.Wasapi](https://www.nuget.org/packages/NAudio.Wasapi/2.2.1) 2.2.1 与 [Microsoft.ML.OnnxRuntime](https://www.nuget.org/packages/Microsoft.ML.OnnxRuntime) 1.32.0 CPU 版。开发测试使用 xUnit 和 [FakeTimeProvider](https://learn.microsoft.com/en-us/dotnet/core/extensions/timeprovider-testing)。
 
-发布步骤和[版本规则](./README.md#release)见 README。发布脚本在 `dist/releases/v<版本号>/hooto/` 生成自包含目录。日常运行路径固定为 `dist/hooto/hooto.exe`，以保持托盘和开机启动路径稳定。
+发布步骤和[版本规则](./README.md#release)见 README。日常正式运行路径固定为 `%LOCALAPPDATA%\Programs\hooto\current\hooto.exe`，开始菜单快捷方式、开机自启和卸载面板都指向这一稳定路径。
 
-**便携版更新。** [托盘](./src/hooto/Tray/TrayUpdates.cs)负责检查时机、用户确认和待机判断。[版本服务](./src/hooto/Updates/Releases.cs)优先访问官网更新服务，网络故障时回退到 GitHub。只接受更高的正式版本。缺少签名或摘要时提示手动更新，校验失败时停止。解压前验证 SHA-256 和 ECDSA 签名，再核对程序集版本。
+**安装包自动更新。** [托盘](./src/hooto/Tray/TrayUpdates.cs)负责检查时机、后台下载与空闲重启判断：每次启动检查一次、持续运行每 6 小时一次、失败 15 分钟后重试（`UpdateSchedule`）。自动更新默认开启，可在「常规」页关闭。发现更高正式版本且带有效摘要与签名附件时直接在后台下载到 `%TEMP%\hooto-update-<编号>` 独立临时目录，不弹下载确认框。[版本服务](./src/hooto/Updates/Releases.cs)优先访问官网更新镜像，网络故障时回退到 GitHub Release。下载后先核对 SHA-256 摘要并用内置公钥验证 ECDSA 签名，任何一项不通过立即删除临时文件、停止本次更新。非托管路径运行的实例不执行后台自动更新，手动点版本号只引导到下载页。
 
-[更新进程](./src/hooto/Updates/PortableUpdate.cs)从暂存目录启动。原进程再次确认可以退出后才交接，若已恢复听写则取消交接。更新进程等原进程退出后，在原可执行文件所在目录逐文件备份和替换。新版进入消息循环后确认启动，启动失败则回滚。回滚不完整时提示手动更新并保留 `%LOCALAPPDATA%\hooto\updates\<本次更新编号>\previous\` 中的备份。
+下载验签完成后，自动更新等待同时满足三个条件才重启升级：听写处于完全空闲（`AtRest`）、通过 Win32 `GetLastInputInfo` 检测连续 5 秒无键盘鼠标输入、自动更新开关仍开启且程序未在退出。[托管更新模块](./src/hooto/Updates/ManagedUpdate.cs)先在 `%TEMP%\hooto-apply-<编号>` 备份当前 `current` 目录与卸载记录 `unins000.*`，启动独立 PowerShell 助手后当前进程正常退出（释放互斥量与文件锁）。助手确认原进程退出后用 Inno 静默参数 `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /NOCANCEL /DIR="…"` 原地覆盖安装到 `Programs\hooto`（同 `AppId` 覆盖追加同一卸载记录，不触发卸载器，快捷方式、自启和卸载注册表保持有效）。安装后启动新版，新版进入消息循环后发送确认事件并弹托盘小气泡 `已更新到 vX.X`（英文 `Updated to vX.X`）；助手收到确认后删除全部备份与临时目录。若安装失败、15 秒内未确认或新版提前退出，助手只结束 `Programs\hooto` 下的进程、用备份恢复旧版并启动 `--update-failed` 提示已恢复旧版，同样清理临时目录。托管实例启动时会顺带清理超过 1 小时的 `%TEMP%\hooto-apply-*` 残留目录，断电也不会在磁盘留下垃圾。
+
+**卸载。** 在 Windows「设置 → 应用」或开始菜单右键卸载运行 Inno 卸载器。卸载器只结束安装目录下的 hooto 进程，删除指向本安装目录的 `Run\hooto` 自启项、开始菜单快捷方式和卸载面板条目，并通过 PowerShell `-EncodedCommand` 延迟删除整个安装目录 `%LOCALAPPDATA%\Programs\hooto`（包括文件夹本身）和数据目录 `%LOCALAPPDATA%\hooto`（含设置、使用记录和日志），不留任何残留。
 
 <a id="check"></a>
 

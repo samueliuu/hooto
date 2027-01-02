@@ -1,5 +1,3 @@
-using System.IO.Compression;
-using System.Reflection;
 using System.Security.Cryptography;
 using System.Text.Json;
 
@@ -9,9 +7,12 @@ internal sealed record Release(Version Version, string Body, string? Digest)
 {
     internal const string Page = "https://hooto.icu/download";
     internal const string Mirror = "https://hooto.icu/updates/";
+    internal static string MirrorBase =>
+        Environment.GetEnvironmentVariable("HOOTO_UPDATE_MIRROR_BASE") is { Length: > 0 } custom
+            ? custom : Mirror;
     internal static Version Current => Version.Parse(typeof(Release).Assembly.GetName().Version!.ToString(3));
-    internal string Archive => $"hooto-v{Version}-win-x64.zip";
-    internal string Download => $"https://github.com/samueliuu/hooto/releases/download/v{Version}/{Archive}";
+    internal string InstallerName => $"hooto-setup-v{Version}-win-x64.exe";
+    internal string Download => $"https://github.com/samueliuu/hooto/releases/download/v{Version}/{InstallerName}";
 
     internal string Notes(bool chinese)
     {
@@ -32,10 +33,10 @@ internal sealed record Release(Version Version, string Body, string? Digest)
         if (version <= current) return null;
         var release = new Release(version, json.GetProperty("body").GetString() ?? "", null);
         var assets = json.GetProperty("assets").EnumerateArray().ToArray();
-        var zip = assets.FirstOrDefault(a => a.GetProperty("name").GetString() == release.Archive);
-        if (zip.ValueKind == JsonValueKind.Undefined ||
-            !assets.Any(a => a.GetProperty("name").GetString() == release.Archive + ".sig") ||
-            !zip.TryGetProperty("digest", out var hash) || hash.GetString() is not { Length: 71 } digest ||
+        var setup = assets.FirstOrDefault(a => a.GetProperty("name").GetString() == release.InstallerName);
+        if (setup.ValueKind == JsonValueKind.Undefined ||
+            !assets.Any(a => a.GetProperty("name").GetString() == release.InstallerName + ".sig") ||
+            !setup.TryGetProperty("digest", out var hash) || hash.GetString() is not { Length: 71 } digest ||
             !digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase)) return release;
         return release with { Digest = digest[7..] };
     }
@@ -50,7 +51,7 @@ internal sealed class Releases(HttpClient client)
     {
         using var first = CancellationTokenSource.CreateLinkedTokenSource(token);
         first.CancelAfter(TimeSpan.FromSeconds(5));
-        try { return await ReadAsync(Release.Mirror + "latest.json", first.Token); }
+        try { return await ReadAsync(Release.MirrorBase + "latest.json", first.Token); }
         catch (Exception e) when (!token.IsCancellationRequested &&
             e is HttpRequestException or OperationCanceledException or JsonException or InvalidDataException
                 or KeyNotFoundException or InvalidOperationException)
@@ -74,10 +75,16 @@ internal sealed class Releases(HttpClient client)
         CancellationToken token)
     {
         if (release.Digest is null || release.Version <= Release.Current) throw new InvalidDataException();
-        try { return await DownloadAsync(Release.Mirror + release.Archive, release, directory, progress, token); }
+        string folder = directory;
+        try
+        {
+            string result = await DownloadAsync(Release.MirrorBase + release.InstallerName, release, folder, progress, token);
+            return result;
+        }
         catch (Exception e) when (!token.IsCancellationRequested && e is HttpRequestException or HttpIOException or OperationCanceledException)
         {
-            return await DownloadAsync(release.Download, release, directory, progress, token);
+            try { DeleteTempFolder(folder); } catch { }
+            return await DownloadAsync(release.Download, release, folder, progress, token);
         }
     }
 
@@ -89,58 +96,76 @@ internal sealed class Releases(HttpClient client)
         stall.CancelAfter(timeout);
         using var signature = await client.GetAsync(url + ".sig", HttpCompletionOption.ResponseHeadersRead, stall.Token);
         signature.EnsureSuccessStatusCode();
-        await signature.Content.LoadIntoBufferAsync(128, stall.Token);
+        await signature.Content.LoadIntoBufferAsync(1024, stall.Token);
         byte[] proof = await signature.Content.ReadAsByteArrayAsync(stall.Token);
+        if (proof.Length == 0 || proof.Length > 1024) throw new CryptographicException();
         stall.CancelAfter(timeout);
         using var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, stall.Token);
         response.EnsureSuccessStatusCode();
         await using var source = await response.Content.ReadAsStreamAsync(token);
         Directory.CreateDirectory(directory);
-        await using var zip = new FileStream(Path.Combine(directory, "update.zip"), FileMode.CreateNew,
-            FileAccess.ReadWrite, FileShare.None, 81920, FileOptions.Asynchronous | FileOptions.DeleteOnClose);
+        string installerPath = Path.Combine(directory, release.InstallerName);
+        try
+        {
+        await using (var output = new FileStream(installerPath, FileMode.CreateNew,
+            FileAccess.ReadWrite, FileShare.None, 81920, FileOptions.Asynchronous))
+        {
         byte[] buffer = new byte[81920];
         int last = -1;
         while (await source.ReadAsync(buffer, stall.Token) is int count && count > 0)
         {
             stall.CancelAfter(timeout);
-            if (zip.Length + count > 512L * 1024 * 1024) throw new InvalidDataException();
-            await zip.WriteAsync(buffer.AsMemory(0, count), token);
+            if (output.Length + count > 512L * 1024 * 1024) throw new InvalidDataException();
+            await output.WriteAsync(buffer.AsMemory(0, count), token);
             if (response.Content.Headers.ContentLength is > 0 and long length)
             {
-                int percent = (int)(100 * zip.Position / length);
+                int percent = (int)(100 * output.Position / length);
                 if (percent != last) progress.Report(last = percent);
             }
         }
+        }
         using var key = ECDsa.Create();
         key.ImportSubjectPublicKeyInfo(Convert.FromBase64String(PublicKey), out _);
-        return VerifyAndExtract(zip, release, key, proof, directory, token);
+        VerifyInstaller(installerPath, release, key, proof, token);
+        return installerPath;
+        }
+        catch
+        {
+            try { if (File.Exists(installerPath)) File.Delete(installerPath); } catch { }
+            throw;
+        }
     }
 
-    internal static string VerifyAndExtract(Stream zip, Release release, ECDsa key, byte[] proof,
-        string directory, CancellationToken token)
+    internal static void VerifyInstaller(string installerPath, Release release, ECDsa key, byte[] proof,
+        CancellationToken token)
     {
-        zip.Position = 0;
-        byte[] hash = SHA256.HashData(zip);
+        token.ThrowIfCancellationRequested();
+        byte[] hash = SHA256.HashData(File.ReadAllBytes(installerPath));
         if (!Convert.ToHexString(hash).Equals(release.Digest, StringComparison.OrdinalIgnoreCase)
             || !key.VerifyHash(hash, proof)) throw new CryptographicException();
-        zip.Position = 0;
-        using var package = new ZipArchive(zip, ZipArchiveMode.Read, leaveOpen: true);
-        long size = 0;
-        if (package.Entries.Count > 4096) throw new InvalidDataException();
-        foreach (var entry in package.Entries)
-        {
-            token.ThrowIfCancellationRequested();
-            if (!entry.FullName.StartsWith("hooto/", StringComparison.Ordinal)
-                || entry.FullName.Contains(':') || entry.FullName.Contains('\\')
-                || entry.FullName.Split('/').Any(p => p is "." or "..")
-                || (size += entry.Length) > 1024L * 1024 * 1024)
-                throw new InvalidDataException();
-        }
-        package.ExtractToDirectory(directory);
-        string root = Path.Combine(directory, "hooto");
-        if (!File.Exists(Path.Combine(root, "hooto.exe")) ||
-            AssemblyName.GetAssemblyName(Path.Combine(root, "hooto.dll")).Version?.ToString(3) != release.Version.ToString())
-            throw new InvalidDataException();
-        return root;
     }
+
+    internal static void Discard(string directory)
+    {
+        try
+        {
+            string full = Path.GetFullPath(directory);
+            string temp = Path.TrimEndingDirectorySeparator(Path.GetTempPath());
+            if (Path.GetDirectoryName(full)?.Equals(temp, StringComparison.OrdinalIgnoreCase) == true &&
+                Path.GetFileName(full).StartsWith("hooto-update-", StringComparison.Ordinal))
+                DeleteTempFolder(full);
+        }
+        catch { }
+    }
+
+    private static void DeleteTempFolder(string directory)
+    {
+        if (!Directory.Exists(directory)) return;
+        foreach (string file in Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories))
+            File.Delete(file);
+        Directory.Delete(directory, recursive: true);
+    }
+
+    internal static string NewStageFolder() =>
+        Path.Combine(Path.GetTempPath(), "hooto-update-" + Guid.NewGuid().ToString("N"));
 }

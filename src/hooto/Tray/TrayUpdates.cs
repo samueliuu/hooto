@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.Security.Cryptography;
 using Hooto.Core;
-using Hooto.Settings;
 using Hooto.Updates;
 
 namespace Hooto.Tray;
@@ -23,12 +22,13 @@ internal sealed partial class TrayApp
     private Release? available;
     private int percent;
     private readonly UpdateSchedule updateSchedule = new();
+    internal Func<TimeSpan> IdleFor { get; set; } = () => ManagedUpdate.IdleTime;
 
     private string? UpdateStatus => update switch
     {
         UpdateState.Checking => Text("正在检查更新…", "Checking for updates…"),
         UpdateState.Downloading => Text($"下载中 {percent}%", $"Downloading {percent}%"),
-        UpdateState.Waiting => Text("等待听写结束", "Waiting for standby"),
+        UpdateState.Waiting => Text("空闲后自动更新", "Restarting when idle"),
         UpdateState.Installing => Text("正在更新…", "Updating…"),
         UpdateState.Available => Text($"更新至 v{available!.Version}", $"Get v{available!.Version}"),
         _ => null
@@ -37,7 +37,11 @@ internal sealed partial class TrayApp
     private void SetAutoUpdate(bool enabled)
     {
         Save(options with { AutoUpdate = enabled });
-        if (!enabled && update == UpdateState.Available) SetUpdate(UpdateState.Idle);
+        if (!enabled && update is UpdateState.Waiting or UpdateState.Available)
+        {
+            updateSchedule.Completed(DateTimeOffset.UtcNow, success: false);
+            SetUpdate(UpdateState.Idle);
+        }
     }
 
     private void SetUpdate(UpdateState state)
@@ -48,19 +52,31 @@ internal sealed partial class TrayApp
 
     private void PollUpdates()
     {
-        if (quitting || !options.AutoUpdate || update is not (UpdateState.Idle or UpdateState.Available)
-            || !updateSchedule.Due(DateTimeOffset.UtcNow)) return;
+        if (quitting || disposed || !options.AutoUpdate || !ManagedUpdate.IsManagedInstall ||
+            update != UpdateState.Idle || !updateSchedule.Due(DateTimeOffset.UtcNow)) return;
         _ = CheckAsync(automatic: true);
     }
 
     private async void CheckUpdates()
     {
-        if (update == UpdateState.Available) await OfferAsync(available!);
-        else if (update == UpdateState.Idle) await CheckAsync(automatic: false);
+        if (!ManagedUpdate.IsManagedInstall)
+        {
+            ManualUpdate(Text("安装版支持自动更新。请下载最新安装包安装，设置会自动保留。",
+                "Please download and run the latest installer to update. Your settings are kept."));
+            return;
+        }
+        if (update == UpdateState.Available && available != null)
+        {
+            if (!ConfirmManualUpdate(available)) return;
+            await RunUpdateAsync(available, waitForIdle: true);
+            return;
+        }
+        if (update == UpdateState.Idle || update == UpdateState.Checking) await CheckAsync(automatic: false);
     }
 
     private async Task CheckAsync(bool automatic)
     {
+        if (update == UpdateState.Downloading || update == UpdateState.Waiting || update == UpdateState.Installing) return;
         SetUpdate(UpdateState.Checking);
         try
         {
@@ -79,10 +95,35 @@ internal sealed partial class TrayApp
         }
         catch (Exception) { return; }
         if (quitting || disposed) return;
-        SetUpdate(available != null && (!automatic || options.AutoUpdate) ? UpdateState.Available : UpdateState.Idle);
+        bool hasUpdate = available != null;
+        if (hasUpdate && automatic && options.AutoUpdate && ManagedUpdate.IsManagedInstall)
+        {
+            if (available!.Digest == null)
+            {
+                SetUpdate(UpdateState.Idle);
+                return;
+            }
+            await RunUpdateAsync(available, waitForIdle: true, automatic: true);
+            return;
+        }
+        SetUpdate(hasUpdate ? UpdateState.Available : UpdateState.Idle);
         if (automatic || settings?.Visible != true) return;
         if (available == null) Notice(Text("已是最新版本。", "You're up to date."));
-        else await OfferAsync(available);
+        else if (ConfirmManualUpdate(available))
+            await RunUpdateAsync(available, waitForIdle: true);
+    }
+
+    private bool ConfirmManualUpdate(Release release)
+    {
+        if (release.Digest == null)
+        {
+            ManualUpdate(Text("此版本缺少签名或校验信息，请前往下载页获取安装包。",
+                "Signature or checksum missing. Please download from the website."));
+            return false;
+        }
+        using var dialog = new SettingsDialog(options.Chinese, Dark, $"v{release.Version}", "", true,
+            Text("更新并重启", "Update and restart"), release.Notes(options.Chinese));
+        return dialog.ShowDialog(settings) == DialogResult.OK;
     }
 
     private void ManualUpdate(string reason)
@@ -105,85 +146,79 @@ internal sealed partial class TrayApp
 
     internal void ShowRollback() => Notice(Text("更新失败，已恢复至原版本。", "Update failed. Restored previous version."));
 
-    internal static void ShowIncompleteRollback(string backup)
-    {
-        var options = SettingsStore.ForUser().Load();
-        bool zh = options.Chinese;
-        bool dark = options.IsDark(ReadSystemDark());
-        string message = zh
-            ? "部分文件未能恢复。请下载 ZIP 并完整解压到原目录。原版备份保存在以下位置。"
-            : "Some files could not be restored. Extract the full ZIP into your hooto folder. Your backup is here.";
-        using var dialog = new SettingsDialog(zh, dark,
-            zh ? "更新失败" : "Update failed", "", true, zh ? "前往下载页" : "Open downloads",
-            message + "\r\n\r\n" + backup);
-        if (dialog.ShowDialog() == DialogResult.OK) OpenDownloads(zh, dark);
-    }
+    internal void DeferAutoUpdateAfterRollback() =>
+        updateSchedule.Completed(DateTimeOffset.UtcNow, success: true);
 
     private bool AtRest => phase is Phase.Off or Phase.Fault && !recovering && !closing && !recordingShortcut;
 
-    private async Task OfferAsync(Release release)
+    private async Task RunUpdateAsync(Release release, bool waitForIdle, bool automatic = false)
     {
-        if (release.Digest == null)
-        {
-            ManualUpdate(Text("此版本缺少签名或校验信息，请手动更新。", "Missing signature or checksum. Please update manually."));
-            return;
-        }
-        try { PortableUpdate.CheckFolder(AppContext.BaseDirectory); }
-        catch (Exception e) when (StorageFailure(e))
-        {
-            ManualUpdate(Text("当前目录无写入权限，请手动更新。", "Folder is not writable. Please update manually."));
-            return;
-        }
-        using var dialog = new SettingsDialog(options.Chinese, Dark, $"v{release.Version}", "", true,
-            Text("更新并重启", "Update and restart"), release.Notes(options.Chinese));
-        if (dialog.ShowDialog(settings) != DialogResult.OK || quitting) return;
-        string folder = PortableUpdate.NewFolder();
+        if (release.Digest == null || quitting || disposed) return;
+        string folder = Releases.NewStageFolder();
         bool handedOff = false;
-        percent = 0;
-        SetUpdate(UpdateState.Downloading);
         try
         {
+            percent = 0;
+            SetUpdate(UpdateState.Downloading);
             using var stop = CancellationTokenSource.CreateLinkedTokenSource(updateCancellation.Token);
             stop.CancelAfter(TimeSpan.FromMinutes(10));
             var progress = new Progress<int>(value =>
             {
-                if (!disposed && update == UpdateState.Downloading) { percent = value; RefreshSettings(); }
+                if (!disposed && update == UpdateState.Downloading)
+                {
+                    percent = value;
+                    if (!automatic) RefreshSettings();
+                }
             });
             var service = new Releases(updateClient);
-            string stage = await Task.Run(() => service.StageAsync(release, folder, progress, stop.Token));
-            while (!quitting && !disposed)
+            string installer = await Task.Run(() => service.StageAsync(release, folder, progress, stop.Token), stop.Token);
+
+            if (waitForIdle)
             {
-                if (!AtRest)
+                SetUpdate(UpdateState.Waiting);
+                while (!quitting && !disposed && update == UpdateState.Waiting)
                 {
-                    SetUpdate(UpdateState.Waiting);
-                    while (!AtRest) await Task.Delay(300, updateCancellation.Token);
+                    bool ready = automatic
+                        ? ManagedUpdate.CanAutoRestart(options.AutoUpdate, AtRest, quitting, IdleFor())
+                        : AtRest;
+                    if (ready) break;
+                    await Task.Delay(500, updateCancellation.Token);
                 }
-                SetUpdate(UpdateState.Installing);
-                handedOff = await PortableUpdate.HandOff(stage, async () =>
-                {
-                    if (quitting || disposed || !AtRest) return false;
-                    var snapshot = await controller.DispatchAsync(new Tick());
-                    return !quitting && !disposed && AtRest && snapshot.Phase is Phase.Off or Phase.Fault
-                        && !snapshot.Recovering && !snapshot.Closing;
-                });
-                if (handedOff) { Quit(); return; }
-                if (AtRest) throw new IOException();
             }
+            if (quitting || disposed) return;
+            SetUpdate(UpdateState.Installing);
+            handedOff = await ManagedUpdate.HandOff(installer, async () =>
+            {
+                if (quitting || disposed || !AtRest || (automatic && !options.AutoUpdate)) return false;
+                var snapshot = await controller.DispatchAsync(new Tick());
+                return !quitting && !disposed && AtRest &&
+                    snapshot.Phase is Phase.Off or Phase.Fault && !snapshot.Recovering && !snapshot.Closing;
+            });
+            if (handedOff)
+            {
+                Releases.Discard(folder);
+                Quit();
+                return;
+            }
+            SetUpdate(available != null ? UpdateState.Available : UpdateState.Idle);
         }
-        catch (Exception error)
+        catch (Exception error) when (error is not OperationCanceledException || !quitting)
         {
             if (quitting || disposed) return;
-            SetUpdate(UpdateState.Available);
-            if (settings?.Visible == true)
+            SetUpdate(available != null ? UpdateState.Available : UpdateState.Idle);
+            updateSchedule.Completed(DateTimeOffset.UtcNow, success: false);
+            if (!automatic && settings?.Visible == true)
             {
                 if (error is CryptographicException)
                     Notice(Text("更新包签名验证失败，已停止更新。", "Signature verification failed. Update stopped."));
-                else ManualUpdate(Text("无法自动更新，请手动更新。", "Could not install the update. Please update manually."));
+                else
+                    ManualUpdate(Text("无法自动更新，请下载最新安装包手动安装。",
+                        "Could not install automatically. Please download and run the latest installer."));
             }
         }
         finally
         {
-            if (!handedOff) await Task.Run(() => PortableUpdate.Discard(folder));
+            Releases.Discard(folder);
         }
     }
 }

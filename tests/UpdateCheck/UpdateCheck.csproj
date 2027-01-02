@@ -8,6 +8,6 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../../src/hooto/Updates/PortableUpdate.cs" Link="PortableUpdate.cs" />
+    <Compile Include="../../src/hooto/Updates/ManagedUpdate.cs" Link="ManagedUpdate.cs" />
   </ItemGroup>
 </Project>

@@ -33,6 +33,8 @@ internal sealed partial class TrayApp : ApplicationContext
     private bool systemDark = ReadSystemDark();
     private bool Dark => options.IsDark(systemDark);
     private Options options;
+    internal Options Options => options;
+    internal bool IsQuitting => quitting || disposed;
     private Phase phase;
     private bool manual;
     private bool recovering;
@@ -253,6 +255,32 @@ internal sealed partial class TrayApp : ApplicationContext
         catch (Exception e) when (StorageFailure(e)) { ShowFault("SaveSettings", e); }
         UpdateGlow();
         RefreshSettings();
+    }
+
+    internal void EnsureStartupDefault()
+    {
+        if (options.StartupInitialized) return;
+        try
+        {
+            if (!Startup.Enabled) Startup.Enabled = true;
+            options = options with { StartupInitialized = true };
+            store.Save(options);
+            startup = Startup.Enabled;
+        }
+        catch (Exception e) when (StorageFailure(e)) { ShowFault("SaveSettings", e); }
+    }
+
+    internal void ShowUpdateResultBubble(bool updated)
+    {
+        if (disposed || quitting || !icon.Visible) return;
+        string message = updated
+            ? Text($"已更新到 v{Updates.Release.Current}", $"Updated to v{Updates.Release.Current}")
+            : Text("更新失败，已恢复原版本。", "Update failed. The previous version was restored.");
+        icon.BalloonTipTitle = "hooto";
+        icon.BalloonTipText = message;
+        icon.BalloonTipIcon = updated ? ToolTipIcon.Info : ToolTipIcon.Warning;
+        try { icon.ShowBalloonTip(3000); }
+        catch (Exception e) when (StorageFailure(e)) { }
     }
 
     private void ShowFault(string source, Exception error)

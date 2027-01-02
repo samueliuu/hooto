@@ -366,27 +366,27 @@ public sealed class TrayTests
     }
 
     [Fact]
-    public void AutoUpdatePersistsAndDefaultsToOffForLegacySettings()
+    public void AutoUpdatePersistsAndDefaultsToOnWhenUnspecified()
     {
         string path = Path.Combine(AppContext.BaseDirectory, "test-data", Guid.NewGuid().ToString(), "settings.json");
         var store = new SettingsStore(path);
-        Assert.False(Options.Default.AutoUpdate);
-        Assert.False(store.Load().AutoUpdate);
-
-        var saved = Options.Default with { AutoUpdate = true };
-        store.Save(saved);
+        Assert.True(Options.Default.AutoUpdate);
         Assert.True(store.Load().AutoUpdate);
+
+        var saved = Options.Default with { AutoUpdate = false };
+        store.Save(saved);
+        Assert.False(store.Load().AutoUpdate);
 
         File.WriteAllText(path, """{"Mode":"Hex","Preferences":{"Yolo":false},"AutoListen":true}""");
         var legacy = store.Load();
-        Assert.False(legacy.AutoUpdate);
+        Assert.True(legacy.AutoUpdate);
         Assert.True(legacy.AutoListen);
     }
 
     [Fact]
     public Task AutoUpdateSwitchTogglesByMouseAndKeyboardAndShowsItsState() => Sta(() =>
     {
-        var view = new SettingsView(Options.Default, true, false, FaceState.Off, "右 Ctrl", "右 Alt", true,
+        var view = new SettingsView(Options.Default with { AutoUpdate = false }, true, false, FaceState.Off, "右 Ctrl", "右 Alt", true,
             new UsageView(default, default, default, []));
         var changes = new List<bool>();
         using var form = new SettingsWindow(view, new SettingsActions(_ => Assert.Fail(), _ => Assert.Fail(),

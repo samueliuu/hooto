@@ -2,7 +2,7 @@
 
 [简体中文](./README.md) · **English** · [Quick start](#start) · [Build from source](#build) · [MIT license](./LICENSE)
 
-**[Download the latest release · Windows x64](https://hooto.icu/download)** · [Alternative download on GitHub](https://github.com/samueliuu/hooto/releases/latest)　Extract the entire `hooto-v…-win-x64.zip` archive and run `hooto.exe`.
+**[Download the latest release · Windows x64](https://hooto.icu/download)** · [Alternative download on GitHub](https://github.com/samueliuu/hooto/releases/latest)　Download `hooto-setup-…-win-x64.exe` and double-click to install and open hooto.
 
 **Tap Right Ctrl once and keep dictating.** Click where you want the text to go, speak, then pause. Your dictation app inserts the text and hooto starts listening for the next sentence, even if you switch windows.
 
@@ -24,7 +24,7 @@ hooto supports Universal mode and a separate Hex mode on Windows x64. You can al
 ## Quick start
 
 1. **Set up your dictation app.** Start the app and leave it idle. Universal mode looks for a separate floating window that appears when listening starts and hides when processing ends. Use an app that toggles dictation with one shortcut, cancels with Esc, and inserts text automatically.
-2. **Run hooto.** Extract the entire `hooto-v<version>-win-x64.zip` archive. Keep the files together and run `hooto.exe`. The package includes the .NET runtime. If you have the source code instead, [build from source](#build).
+2. **Install and run hooto.** Double-click `hooto-setup-v<version>-win-x64.exe`. It needs no administrator rights, installs into `%LOCALAPPDATA%\Programs\hooto\current` and opens hooto automatically, with Launch with Windows turned on by default on first install. The .NET runtime and VC++ runtime libraries are bundled, so nothing else needs to be installed. If you have the source code instead, [build from source](#build).
 3. **Choose a mode.** Right-click the face in the Windows system tray and open **Settings → Dictation → Mode**. Choose **Hex** for Hex or **Universal** for an app that works as described above. Match the dictation shortcut to your app. The default is **Right Alt**, and key combinations also work. If the interface is in Chinese, open **设置** and select **English** from the language menu at the bottom left.
 
 > **Check the Enter key setting before dictating into a chat.** In Universal mode, **YOLO** is on by default. It presses Enter automatically, which can send a message. Turn it off to insert text only. hooto doesn't check whether new text appeared. In Hex mode, Hex controls Enter.
@@ -49,8 +49,8 @@ hooto supports Universal mode and a separate Hex mode on Windows x64. You can al
 - **Shortcuts.** Stop dictation, then choose **Custom** on the **Dictation** tab. The two shortcuts must be different. **Dictation app shortcut** must match the shortcut in your dictation app. Only Right Ctrl and the assigned mouse button support the hold gesture.
 - **Timing.** Set **End sentence on pause** to 3–10 seconds. The timer only applies after you've spoken. **Stop when idle** turns off dictation after 10 minutes without speech, typing or mouse activity. You can set it to 1–60 minutes. For either timer, choose **Custom** and scroll, click the plus or minus button, or type a value.
 - **Listening glow.** On the **General** tab, choose **Top Pulse** to let the glow settle at the top of the screen or **Full Edge** to keep it moving around the edges. Both respond to your voice. Hover over an icon to see its name. Click the color swatch to pick a color. Turning the glow off preserves your choices.
-- **Sound and startup.** In **General**, configure **Sound effects**, **Launch with Windows** and **Listen on launch** independently. Use the bottom-left menus to change the language or theme. The theme follows Windows by default.
-- **Updates.** Click the version number at the bottom right to check for updates. **Auto-update** in **General** is off by default. When enabled, hooto checks at every launch and every 6 hours while running. If a check fails, it tries again after 15 minutes. After you confirm, hooto downloads the update and waits for standby before updating in place and restarting. If the switch is disabled in an older version or you’re prompted to update manually, [download the ZIP](https://hooto.icu/download), quit hooto and extract the entire archive over your existing copy.
+- **Sound and startup.** In **General**, configure **Sound effects**, **Launch with Windows** and **Listen on launch** independently. Launch with Windows is on by default on first launch of the installed app; once you turn it off, restarts and updates leave it off. Use the bottom-left menus to change the language or theme. The theme follows Windows by default.
+- **Updates.** **Auto-update** in **General** is on by default and can be turned off there. hooto checks at every launch and every 6 hours while running, retrying after 15 minutes on failure. New versions download in the background and are verified with ECDSA signature and SHA-256. When dictation is fully idle and you have not touched the keyboard or mouse for 5 seconds, hooto silently restarts to apply the update without interrupting speech. A tray balloon says "Updated to vX.X" on success; on failure hooto automatically restores the previous version. Click the version number at the bottom right to check manually. To uninstall, remove hooto from Windows **Settings → Apps**: it deletes the install folder itself, `%LOCALAPPDATA%\hooto` (settings and logs), shortcuts, the startup entry and the uninstall entry.
 
 </details>
 
@@ -74,7 +74,9 @@ Update checks contact hooto.icu first and fall back to GitHub if the connection 
 
 ## Build from source
 
-Install the .NET 10 SDK on Windows x64. Quit any running copy of hooto from the tray. Open PowerShell at the repository root and run these commands.
+Install the .NET 10 SDK on Windows x64. If you run the installed user version day to day, run `./dev.ps1` from PowerShell at the repository root. It pauses the installed app, builds and runs a development copy that uses its own settings folder (`%LOCALAPPDATA%\hooto-dev\`), its own mutex, no real startup registry writes and no background auto-update, then restarts the installed app when the development copy exits.
+
+To run the commands manually instead, quit any running copy of hooto first so global hotkeys do not collide, then run:
 
 ```powershell
 dotnet restore hooto.slnx --locked-mode
@@ -90,9 +92,9 @@ Follow the [quick start](#start) to select your mode. The [manual test guide](./
 
 Versions follow `0.1.N`. Increment the last number in `Version` in [hooto.csproj](./src/hooto/hooto.csproj) by one for each release, whether it contains features or fixes. For example, `0.1.100` follows `0.1.99`.
 
-After restoring dependencies, run `./publish.ps1` to create `dist/hooto-v<version>-win-x64.zip`. The script checks the mainline Git history and local archives to prevent skipped versions and overwrites. If packaging fails, fix the issue and retry with the same version.
+After restoring dependencies, run `./publish.ps1` to create the single installer `dist/hooto-setup-v<version>-win-x64.exe` plus its SHA-256 checksum (`.sha256`) and ECDSA signature over the installer hash (`.sig`, used by auto-update verification). No ZIP is produced. The script checks mainline Git history and local installers to prevent skipped versions and overwrites, and uses a pinned Inno Setup compiler verified by SHA-256. If packaging fails, fix the issue and retry with the same version.
 
-Write release notes in Chinese first, then English, separated by a line containing only `---`. Lead with any settings changes or migration steps users need to take. Group user-facing changes under **New Features**, **Improvements**, and **Bug Fixes**, omitting empty sections. Attach the Windows x64 ZIP, its SHA-256 checksum and its signature (`.sig`). Unsigned packages are available for manual download only. The website release service syncs after publication.
+Write release notes in Chinese first, then English, separated by a line containing only `---`. Lead with any settings changes or migration steps users need to take. Group user-facing changes under **New Features**, **Improvements**, and **Bug Fixes**, omitting empty sections. Attach only three files: `hooto-setup-v<version>-win-x64.exe`, `.exe.sha256` and `.exe.sig`. Unsigned builds cannot be published for auto-update. The website release service syncs these installer files after publication.
 
 Project notes in Chinese · [Overview](./POSITIONING.md) · [Product design](./PRODUCT.md) · [Architecture and testing](./ARCHITECTURE.md) · [Brand assets](./assets/brand/README.md)
 
