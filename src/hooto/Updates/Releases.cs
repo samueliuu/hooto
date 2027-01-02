@@ -151,11 +151,42 @@ internal sealed class Releases(HttpClient client)
         {
             string full = Path.GetFullPath(directory);
             string temp = Path.TrimEndingDirectorySeparator(Path.GetTempPath());
-            if (Path.GetDirectoryName(full)?.Equals(temp, StringComparison.OrdinalIgnoreCase) == true &&
-                Path.GetFileName(full).StartsWith("hooto-update-", StringComparison.Ordinal))
+            if (IsStageFolder(full, temp))
                 DeleteTempFolder(full);
         }
         catch { }
+    }
+
+    internal static void CleanupStale(TimeSpan minimumAge)
+    {
+        try
+        {
+            string temp = Path.TrimEndingDirectorySeparator(Path.GetTempPath());
+            foreach (string dir in Directory.EnumerateDirectories(temp, "hooto-update-*"))
+            {
+                try
+                {
+                    if (IsStageFolder(dir, temp) && DateTime.UtcNow - Directory.GetLastWriteTimeUtc(dir) >= minimumAge)
+                        DeleteTempFolder(dir);
+                }
+                catch { }
+            }
+        }
+        catch { }
+    }
+
+    internal static async Task CleanupAfterStartupAsync()
+    {
+        await Task.Delay(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+        CleanupStale(TimeSpan.Zero);
+    }
+
+    private static bool IsStageFolder(string full, string temp)
+    {
+        string name = Path.GetFileName(full);
+        return Path.GetDirectoryName(full)?.Equals(temp, StringComparison.OrdinalIgnoreCase) == true &&
+            name.StartsWith("hooto-update-", StringComparison.Ordinal) &&
+            Guid.TryParseExact(name["hooto-update-".Length..], "N", out _);
     }
 
     private static void DeleteTempFolder(string directory)

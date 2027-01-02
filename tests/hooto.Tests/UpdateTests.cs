@@ -25,6 +25,29 @@ public sealed class UpdateTests
         schedule.Completed(retry.AddMinutes(15), success: true);
         Assert.False(schedule.Due(retry.AddHours(6)));
         Assert.True(schedule.Due(retry.AddHours(6).AddMinutes(15)));
+
+        schedule.Defer(TimeSpan.FromHours(24), retry);
+        Assert.False(schedule.Due(retry.AddHours(23).AddMinutes(59)));
+        Assert.True(schedule.Due(retry.AddHours(24)));
+    }
+
+    [Fact]
+    public void PendingAndFailedUpdateVersionsPersist()
+    {
+        string path = Path.Combine(AppContext.BaseDirectory, "test-data", Guid.NewGuid().ToString("N"), "settings.json");
+        var store = new Hooto.Settings.SettingsStore(path);
+        Assert.Null(Hooto.Settings.Options.Default.PendingUpdateVersion);
+        Assert.Null(Hooto.Settings.Options.Default.FailedUpdateVersion);
+        store.Save(Hooto.Settings.Options.Default with
+        {
+            PendingUpdateVersion = "0.1.96",
+            PendingResumeListening = true,
+            FailedUpdateVersion = "0.1.95"
+        });
+        var loaded = store.Load();
+        Assert.Equal("0.1.96", loaded.PendingUpdateVersion);
+        Assert.True(loaded.PendingResumeListening);
+        Assert.Equal("0.1.95", loaded.FailedUpdateVersion);
     }
 
     private sealed class Source(Func<HttpRequestMessage, HttpResponseMessage> handle) : HttpMessageHandler
@@ -198,20 +221,44 @@ public sealed class UpdateTests
     }
 
     [Fact]
-    public void CanAutoRestartRequiresAutoUpdateAtRestAndFiveSecondsIdle()
+    public void CanAutoRestartRequiresAutoUpdateAtRestAndThirtySecondsIdle()
     {
-        Assert.False(ManagedUpdate.CanAutoRestart(false, true, false, TimeSpan.FromSeconds(10)));
-        Assert.False(ManagedUpdate.CanAutoRestart(true, false, false, TimeSpan.FromSeconds(10)));
-        Assert.False(ManagedUpdate.CanAutoRestart(true, true, true, TimeSpan.FromSeconds(10)));
-        Assert.False(ManagedUpdate.CanAutoRestart(true, true, false, TimeSpan.FromSeconds(4.9)));
-        Assert.True(ManagedUpdate.CanAutoRestart(true, true, false, TimeSpan.FromSeconds(5)));
+        Assert.False(ManagedUpdate.CanAutoRestart(false, true, false, TimeSpan.FromSeconds(60)));
+        Assert.False(ManagedUpdate.CanAutoRestart(true, false, false, TimeSpan.FromSeconds(60)));
+        Assert.False(ManagedUpdate.CanAutoRestart(true, true, true, TimeSpan.FromSeconds(60)));
+        Assert.False(ManagedUpdate.CanAutoRestart(true, true, false, TimeSpan.FromSeconds(29.9)));
         Assert.True(ManagedUpdate.CanAutoRestart(true, true, false, TimeSpan.FromSeconds(30)));
+        Assert.True(ManagedUpdate.CanAutoRestart(true, true, false, TimeSpan.FromSeconds(300)));
+    }
+
+    [Theory]
+    [InlineData(null, "0.1.95", false)]
+    [InlineData("", "0.1.95", false)]
+    [InlineData("bad", "0.1.95", false)]
+    [InlineData("0.1.96", "0.1.95", false)]
+    [InlineData("0.1.96", "0.1.96", true)]
+    [InlineData("0.1.96", "0.1.97", true)]
+    public void OnlySuccessfulUpgradeReportsBalloon(string? pending, string running, bool expected)
+    {
+        Assert.Equal(expected, ManagedUpdate.IsUpgradeSuccess(pending, Version.Parse(running)));
     }
 
     [Fact]
-    public void IsManagedInstallIsFalseInTestHostAndSignalNameIsScoped()
+    public void SilentInstallNeverShowsWizardOrRestartManagerUi()
+    {
+        Assert.Contains("/VERYSILENT", ManagedUpdate.SilentInstallArguments);
+        Assert.Contains("/SUPPRESSMSGBOXES", ManagedUpdate.SilentInstallArguments);
+        Assert.Contains("/NORESTART", ManagedUpdate.SilentInstallArguments);
+        Assert.Contains("/NOCANCEL", ManagedUpdate.SilentInstallArguments);
+        Assert.Contains("/NOCLOSEAPPLICATIONS", ManagedUpdate.SilentInstallArguments);
+        Assert.Contains("/NORESTARTAPPLICATIONS", ManagedUpdate.SilentInstallArguments);
+        Assert.Contains("/CURRENTUSER", ManagedUpdate.SilentInstallArguments);
+        Assert.Contains("/SP-", ManagedUpdate.SilentInstallArguments);
+    }
+
+    [Fact]
+    public void IsManagedInstallIsFalseInTestHost()
     {
         Assert.False(ManagedUpdate.IsManagedInstall);
-        Assert.Equal(@"Local\hooto-update-abc", ManagedUpdate.SignalName("abc"));
     }
 }

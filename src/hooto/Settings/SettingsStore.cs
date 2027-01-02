@@ -18,6 +18,9 @@ internal sealed record Options(Mode Mode, Preferences Preferences, bool AutoList
     public MouseKey MouseKey { get; init; } = MouseKey.None;
     public bool AutoUpdate { get; init; } = true;
     public bool StartupInitialized { get; init; }
+    public string? PendingUpdateVersion { get; init; }
+    public bool PendingResumeListening { get; init; }
+    public string? FailedUpdateVersion { get; init; }
     internal Shortcut Control => ControlKey ?? Shortcut.FromLegacy(Hotkey);
     internal Shortcut Dictation => DictationKey ?? Shortcut.DictationDefault;
     internal bool IsDark(bool systemDark) => Theme switch

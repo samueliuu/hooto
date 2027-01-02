@@ -35,6 +35,7 @@ public sealed class Controller : IAsyncDisposable
     private bool? speaking;
     private CancellationTokenSource? active;
     private TimeSpan Now => clock.GetElapsedTime(origin);
+    private TimeSpan lastVoice;
 
     public Controller(Mode mode, Preferences preferences, TimeSpan doubleClick,
         IInputDriver driver, Action<Snapshot, Cue?> publish, TimeProvider? clock = null,
@@ -77,6 +78,7 @@ public sealed class Controller : IAsyncDisposable
                         if (audio.Start != audioStart) continue;
                         bool first = speaking is null;
                         speaking = audio.Speaking;
+                        if (audio.Speaking == true) lastVoice = message.Time;
                         signal = speaking is null ? new Faulted(before.Turn) { FailureCode = audio.FailureCode }
                             : first ? new Completed(audio.Start.Turn, audio.Start.Id)
                             : new Voice(before.Turn, speaking.Value);
@@ -156,6 +158,8 @@ public sealed class Controller : IAsyncDisposable
         audioStop.Dispose();
         audioStop = null;
     }
+
+    internal bool QuietFor(TimeSpan span) => speaking != true && Now - lastVoice >= span;
 
     private void Schedule()
     {

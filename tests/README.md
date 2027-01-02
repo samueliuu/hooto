@@ -27,7 +27,7 @@
 
 ## 检查安装包自动更新
 
-[UpdateTests](./hooto.Tests/UpdateTests.cs)覆盖版本判断、下载源切换、安装包 ECDSA 与 SHA-256 签名校验、空闲判定和回滚逻辑。在 Windows 上另运行 `dotnet run --project tests/UpdateCheck/UpdateCheck.csproj -c Release`，用隔离的测试进程验证升级成功确认、安装或启动失败自动恢复旧版和交接时恢复听写取消升级。测试使用自己的临时目录和环境变量，不触碰真实安装目录、`AppData\Local\hooto` 或真实注册表，也不需要麦克风或输入法。
+[UpdateTests](./hooto.Tests/UpdateTests.cs)覆盖版本判断、下载源切换、安装包 ECDSA 与 SHA-256 签名校验、30 秒空闲门槛、`PendingUpdateVersion` / `FailedUpdateVersion` 持久化、成功判定与静默安装参数。自动更新不再启动真实安装器测试，所有检查都在 `dotnet test hooto.slnx -c Release --no-restore` 内使用临时目录完成，不触碰真实安装目录、`AppData\Local\hooto` 或真实注册表，也不需要麦克风或输入法。
 
 ## 按问题选择实机检查
 

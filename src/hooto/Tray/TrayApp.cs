@@ -34,7 +34,40 @@ internal sealed partial class TrayApp : ApplicationContext
     private bool Dark => options.IsDark(systemDark);
     private Options options;
     internal Options Options => options;
-    internal bool IsQuitting => quitting || disposed;
+
+    internal void ConfirmStartupUpdate()
+    {
+        string? pending = options.PendingUpdateVersion;
+        if (string.IsNullOrEmpty(pending)) return;
+        bool success = Updates.ManagedUpdate.IsUpgradeSuccess(pending, Updates.Release.Current);
+        Save(options with
+        {
+            PendingUpdateVersion = null,
+            PendingResumeListening = false,
+            FailedUpdateVersion = success ? null : pending
+        });
+        if (success) _ = ReportUpdatedAsync();
+    }
+
+    private async Task ReportUpdatedAsync()
+    {
+        await Task.Delay(1500);
+        ShowUpdatedBalloon();
+    }
+
+    internal void PrepareCloseForUpdate()
+    {
+        timer.Stop();
+        settings?.Hide();
+        icon.Visible = false;
+        appearance = FaceState.Off;
+        UpdateGlow();
+        if (options.Preferences.Sounds && players.TryGetValue(Cue.Closed, out var player))
+        {
+            try { player.PlaySync(); }
+            catch (Exception e) when (e is IOException or InvalidOperationException or TimeoutException) { }
+        }
+    }
     private Phase phase;
     private bool manual;
     private bool recovering;
@@ -102,7 +135,10 @@ internal sealed partial class TrayApp : ApplicationContext
         icon.Visible = true;
         timer.Start();
         UpdateGlow();
-        if (options.AutoListen) Post(new User(Gesture.AutoStart));
+        bool resumed = options.PendingResumeListening &&
+            Updates.ManagedUpdate.IsUpgradeSuccess(options.PendingUpdateVersion, Updates.Release.Current);
+        if (resumed) Post(new User(Gesture.Hotkey));
+        else if (options.AutoListen) Post(new User(Gesture.AutoStart));
     }
 
     private void Post(Signal signal)
@@ -270,15 +306,12 @@ internal sealed partial class TrayApp : ApplicationContext
         catch (Exception e) when (StorageFailure(e)) { ShowFault("SaveSettings", e); }
     }
 
-    internal void ShowUpdateResultBubble(bool updated)
+    internal void ShowUpdatedBalloon()
     {
         if (disposed || quitting || !icon.Visible) return;
-        string message = updated
-            ? Text($"已更新到 v{Updates.Release.Current}", $"Updated to v{Updates.Release.Current}")
-            : Text("更新失败，已恢复原版本。", "Update failed. The previous version was restored.");
         icon.BalloonTipTitle = "hooto";
-        icon.BalloonTipText = message;
-        icon.BalloonTipIcon = updated ? ToolTipIcon.Info : ToolTipIcon.Warning;
+        icon.BalloonTipText = Text($"已更新到 v{Updates.Release.Current}", $"Updated to v{Updates.Release.Current}");
+        icon.BalloonTipIcon = ToolTipIcon.Info;
         try { icon.ShowBalloonTip(3000); }
         catch (Exception e) when (StorageFailure(e)) { }
     }
@@ -320,7 +353,7 @@ internal sealed partial class TrayApp : ApplicationContext
         usage.SetActive(appearance == FaceState.On);
         RefreshIcon();
         RefreshSettings();
-        if (sound is { } cue && players.TryGetValue(cue, out var player))
+        if (!quitting && sound is { } cue && players.TryGetValue(cue, out var player))
         {
             try { player.Play(); }
             catch (Exception e) when (e is IOException or InvalidOperationException or TimeoutException)

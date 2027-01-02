@@ -37,6 +37,7 @@ AppPublisherURL=https://hooto.icu/
 AppSupportURL=https://github.com/samueliuu/hooto/issues
 AppUpdatesURL=https://github.com/samueliuu/hooto/releases
 PrivilegesRequired=lowest
+PrivilegesRequiredOverridesAllowed=commandline
 ArchitecturesAllowed=x64os
 ArchitecturesInstallIn64BitMode=x64os
 MinVersion=10.0
@@ -48,6 +49,7 @@ DisableReadyPage=yes
 DisableWelcomePage=yes
 DisableFinishedPage=yes
 DisableStartupPrompt=yes
+ShowLanguageDialog=no
 UninstallFilesDir={app}
 UninstallDisplayName=hooto
 UninstallDisplayIcon={app}\current\hooto.exe
@@ -58,6 +60,7 @@ SolidCompression=yes
 LZMANumBlockThreads=4
 CloseApplications=no
 RestartApplications=no
+RestartIfNeededByRun=no
 OutputDir={#OutputDir}
 OutputBaseFilename={#OutputBase}
 DefaultGroupName=hooto
@@ -65,22 +68,14 @@ DefaultGroupName=hooto
 [Files]
 Source: "{#PublishDir}\*"; DestDir: "{app}\current"; Flags: ignoreversion recursesubdirs createallsubdirs
 
-[InstallDelete]
-Type: filesandordirs; Name: "{app}\current"
-
 [Icons]
 Name: "{userprograms}\{#LinkName}"; Filename: "{app}\current\hooto.exe"; WorkingDir: "{app}\current"; IconFilename: "{app}\current\hooto.exe"
 
 [Run]
-Filename: "{app}\current\hooto.exe"; WorkingDir: "{app}\current"; Description: "hooto"; Flags: postinstall nowait skipifsilent
+Filename: "{app}\current\hooto.exe"; WorkingDir: "{app}\current"; Flags: nowait
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\current"
-Type: filesandordirs; Name: "{app}\previous"
-Type: filesandordirs; Name: "{app}\staging"
-Type: filesandordirs; Name: "{app}\updates"
-Type: filesandordirs; Name: "{app}\next-*"
-Type: filesandordirs; Name: "{app}\failed-*"
 
 [Code]
 const
@@ -110,6 +105,8 @@ function TerminateProcess(hProcess: THandle; uExitCode: Cardinal): Boolean; exte
 function CloseHandle(hObject: THandle): Boolean; external 'CloseHandle@kernel32.dll stdcall';
 function QueryFullProcessImageName(hProcess: THandle; dwFlags: Cardinal; lpExeName: String; var lpdwSize: Cardinal): Boolean; external 'QueryFullProcessImageNameW@kernel32.dll stdcall';
 function GetCurrentProcessId(): Cardinal; external 'GetCurrentProcessId@kernel32.dll stdcall';
+function GetTickCount(): Cardinal; external 'GetTickCount@kernel32.dll stdcall';
+function WaitForSingleObject(hHandle: THandle; dwMilliseconds: Cardinal): Cardinal; external 'WaitForSingleObject@kernel32.dll stdcall';
 
 function UnderDir(Value, Prefix: String): Boolean;
 var
@@ -123,44 +120,74 @@ begin
 end;
 
 { Stops only hooto processes running from our install folder, never a dev build or another copy. }
-procedure StopInstallProcesses(const RootDir: String);
+function FindInstallProcess(const RootDir: String): THandle;
 var
-  Snap, Proc: THandle;
+  Snap: THandle;
   Entry: TProcessEntry32;
   Img: String;
   ImgLen: Cardinal;
 begin
+  Result := 0;
   Snap := CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-  if Snap <> INVALID_HANDLE_VALUE then
-  begin
-    try
-      Entry.dwSize := SizeOf(Entry);
-      if Process32First(Snap, Entry) then
-      begin
-        repeat
-          if Entry.th32ProcessID <> GetCurrentProcessId() then
+  if Snap = INVALID_HANDLE_VALUE then Exit;
+  try
+    Entry.dwSize := SizeOf(Entry);
+    if Process32First(Snap, Entry) then
+    begin
+      repeat
+        if Entry.th32ProcessID <> GetCurrentProcessId() then
+        begin
+          Result := OpenProcess($1000 or PROCESS_TERMINATE, False, Entry.th32ProcessID);
+          if Result <> 0 then
           begin
-            Proc := OpenProcess($1000 or PROCESS_TERMINATE, False, Entry.th32ProcessID);
-            if Proc <> 0 then
+            ImgLen := 512;
+            SetLength(Img, ImgLen);
+            if QueryFullProcessImageName(Result, 0, Img, ImgLen) then
             begin
-              SetLength(Img, 512);
-              ImgLen := 512;
-              if QueryFullProcessImageName(Proc, 0, Img, ImgLen) then
+              SetLength(Img, ImgLen);
+              if not UnderDir(Img, RootDir) then
               begin
-                SetLength(Img, ImgLen);
-                if UnderDir(Img, RootDir) then
-                  TerminateProcess(Proc, 0);
+                CloseHandle(Result);
+                Result := 0;
               end;
-              CloseHandle(Proc);
+            end
+            else
+            begin
+              CloseHandle(Result);
+              Result := 0;
             end;
           end;
-          Entry.dwSize := SizeOf(Entry);
-        until not Process32Next(Snap, Entry);
-      end;
-    finally
-      CloseHandle(Snap);
+        end;
+        if Result <> 0 then Exit;
+        Entry.dwSize := SizeOf(Entry);
+      until not Process32Next(Snap, Entry);
     end;
-    Sleep(300);
+  finally
+    CloseHandle(Snap);
+  end;
+end;
+
+procedure StopInstallProcesses(const RootDir: String; GraceMs: Cardinal);
+var
+  Proc: THandle;
+  StartTick: Cardinal;
+begin
+  StartTick := GetTickCount();
+  while GraceMs > 0 do
+  begin
+    Proc := FindInstallProcess(RootDir);
+    if Proc = 0 then Exit;
+    CloseHandle(Proc);
+    if GetTickCount() - StartTick >= GraceMs then Break;
+    Sleep(100);
+  end;
+  Proc := FindInstallProcess(RootDir);
+  while Proc <> 0 do
+  begin
+    TerminateProcess(Proc, 0);
+    WaitForSingleObject(Proc, 3000);
+    CloseHandle(Proc);
+    Proc := FindInstallProcess(RootDir);
   end;
 end;
 
@@ -192,7 +219,8 @@ end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
-  StopInstallProcesses(ExpandConstant('{app}'));
+  NeedsRestart := False;
+  StopInstallProcesses(ExpandConstant('{app}'), 10000);
   Result := '';
 end;
 
@@ -240,7 +268,7 @@ var
 begin
   if CurUninstallStep = usUninstall then
   begin
-    StopInstallProcesses(ExpandConstant('{app}'));
+    StopInstallProcesses(ExpandConstant('{app}'), 0);
     AppDir := Lowercase(ExpandConstant('{app}'));
     RunValue := '';
     RegQueryStringValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', '{#RunValueName}', RunValue);
